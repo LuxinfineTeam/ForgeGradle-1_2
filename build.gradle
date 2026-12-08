@@ -1,5 +1,6 @@
 plugins {
     id 'java'
+    id 'groovy'
     id 'idea'
     id 'java-gradle-plugin'
     id 'maven-publish'
@@ -101,6 +102,7 @@ tasks.named('jar', Jar) {
 
 dependencies {
     implementation gradleApi()
+    implementation localGroovy()
 
     // moved to the beginning to be the overrider
     implementation 'org.ow2.asm:asm:9.10.1'
@@ -246,6 +248,11 @@ gradlePlugin {
         hybridForge {
             id = 'team.luxinfine.forge'
             implementationClass = 'team.luxinfine.forge.HybridForgePlugin'
+        }
+
+        mixin {
+            id = 'org.spongepowered.mixin'
+            implementationClass = 'team.luxinfine.forge.mixin.MixinGradlePlugin'
         }
 
         forge {

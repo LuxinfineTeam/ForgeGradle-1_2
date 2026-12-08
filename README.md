@@ -92,3 +92,38 @@ minecraft {
 ### Требования
 - Gradle 6.7 (С этой версии введен toolchain api)
 - JDK 8 (для запуска игры в IDE) и JDK 17-21 для запуска gradle
+
+### Mixin для 1.7.10 и 1.12.2
+```groovy
+apply plugin: 'org.spongepowered.mixin'
+
+mixin {
+    add sourceSets.main, 'mixins.<my_mod>.refmap.json'
+}
+```
+
+В зависимостях мода оставьте совместимые с ним Sponge Mixin и его
+annotation processor. В конфиге миксинов укажите то же имя refmap.
+Для запуска из Gradle (`runClient`) передайте MixinTweaker в аргументах
+LaunchWrapper, не в аргументах JVM.
+
+**Forge 1.12.2:** добавьте в существующий блок `minecraft`:
+
+```groovy
+minecraft {
+    clientRunArgs = ['--tweakClass', 'org.spongepowered.asm.launch.MixinTweaker']
+}
+```
+
+Если `clientRunArgs` уже задан, допишите эти два аргумента в список.
+Для `runServer` используйте `serverRunArgs` с той же парой аргументов.
+
+**Forge 1.7.10:** добавьте после применения плагина `forge`, вне блока `minecraft`:
+
+```groovy
+tasks.named('runClient', JavaExec) {
+    args '--tweakClass', 'org.spongepowered.asm.launch.MixinTweaker'
+}
+```
+
+Для `runServer` добавьте такой же блок с именем задачи `runServer`.
