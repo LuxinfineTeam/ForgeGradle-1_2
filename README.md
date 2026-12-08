@@ -32,6 +32,7 @@
 - Оптимизация decompile таска: По умолчанию он очень долгий, в среднем выполняется около минуты. Оказалось, ForgeGradle валидирует .java классы игры после применения патчей путем попытки компиляции через javac команду. Это очень дорого. Заменено на ручную проверку парности скобок в коде, что дает тот же эффект валидации патчей, но в разы быстрее
 - Декомпилированный майнкрафтфордж артефакт теперь кешируется в mavenLocal, что позволяет выполнять setupDecompWorkspace новых проектов без полной декомпиляции игры (процесс долгий, тк fernflower однопоточный)
 - Поддержка 1.7.10 и 1.12.2 одним плагином
+- Поддержка clientRunArgs и serverRunArgs в minecraft блоке для 1.7.10
 
 ### Пример подключения плагина:
 ```groovy
@@ -100,30 +101,12 @@ apply plugin: 'org.spongepowered.mixin'
 mixin {
     add sourceSets.main, 'mixins.<my_mod>.refmap.json'
 }
+
+minecraft {
+    clientRunArgs = ['--tweakClass', 'org.spongepowered.asm.launch.MixinTweaker']
+    serverRunArgs = ['--tweakClass', 'org.spongepowered.asm.launch.MixinTweaker']
+}
 ```
 
 В зависимостях мода оставьте совместимые с ним Sponge Mixin и его
 annotation processor. В конфиге миксинов укажите то же имя refmap.
-Для запуска из Gradle (`runClient`) передайте MixinTweaker в аргументах
-LaunchWrapper, не в аргументах JVM.
-
-**Forge 1.12.2:** добавьте в существующий блок `minecraft`:
-
-```groovy
-minecraft {
-    clientRunArgs = ['--tweakClass', 'org.spongepowered.asm.launch.MixinTweaker']
-}
-```
-
-Если `clientRunArgs` уже задан, допишите эти два аргумента в список.
-Для `runServer` используйте `serverRunArgs` с той же парой аргументов.
-
-**Forge 1.7.10:** добавьте после применения плагина `forge`, вне блока `minecraft`:
-
-```groovy
-tasks.named('runClient', JavaExec) {
-    args '--tweakClass', 'org.spongepowered.asm.launch.MixinTweaker'
-}
-```
-
-Для `runServer` добавьте такой же блок с именем задачи `runServer`.

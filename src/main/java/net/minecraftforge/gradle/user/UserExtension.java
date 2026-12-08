@@ -16,6 +16,8 @@ public class UserExtension extends BaseExtension {
     private boolean isDecomp = false;
     private List<String> clientJvmArgs = new ArrayList<>();
     private List<String> serverJvmArgs = new ArrayList<>();
+    private List<String> clientRunArgs = new ArrayList<>();
+    private List<String> serverRunArgs = new ArrayList<>();
     private boolean excludeScalaLibs = true;
     private boolean excludeTwitchLib = true;
 
@@ -76,6 +78,22 @@ public class UserExtension extends BaseExtension {
 
     public void setServerJvmArgs(List<String> serverJvmArgs) {
         this.serverJvmArgs = serverJvmArgs;
+    }
+
+    public List<String> getClientRunArgs() {
+        return clientRunArgs;
+    }
+
+    public void setClientRunArgs(List<String> clientRunArgs) {
+        this.clientRunArgs = clientRunArgs;
+    }
+
+    public List<String> getServerRunArgs() {
+        return serverRunArgs;
+    }
+
+    public void setServerRunArgs(List<String> serverRunArgs) {
+        this.serverRunArgs = serverRunArgs;
     }
 
     public boolean isExcludeScalaLibs() {

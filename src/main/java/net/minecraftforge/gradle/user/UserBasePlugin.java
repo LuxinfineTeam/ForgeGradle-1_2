@@ -69,6 +69,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -656,7 +657,7 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
                                         getExtension().getClientJvmArgs().isEmpty()
                                             ? "-Xmx2048M -Xms1024M"
                                             : String.join(" ", getExtension().getClientJvmArgs()),
-                                        String.join(" ", getClientRunArgs())
+                                        ideaProgramArguments("runClient")
                                 },
                         new String[]
                                 {
@@ -665,7 +666,7 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
                                         getExtension().getServerJvmArgs().isEmpty()
                                             ? "-Dfml.ignoreInvalidMinecraftCertificates=true"
                                             : String.join(" ", getExtension().getServerJvmArgs()),
-                                        String.join(" ", getServerRunArgs())
+                                        ideaProgramArguments("runServer")
                                 }
                 };
 
@@ -705,6 +706,26 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
         File f = delayedFile("{RUN_DIR}").call();
         if (!f.exists())
             f.mkdirs();
+    }
+
+    private String ideaProgramArguments(String runTask) {
+        JavaExec run = (JavaExec) project.getTasks().getByName(runTask);
+        return run.getArgs().stream()
+                .map(UserBasePlugin::escapeIdeaArgument)
+                .collect(Collectors.joining(" "));
+    }
+
+    private static String escapeIdeaArgument(String argument) {
+        String escaped = argument.replace("\"", "\\\"");
+        if (!escaped.isEmpty() && escaped.indexOf('|') < 0 && escaped.chars().noneMatch(Character::isWhitespace)) {
+            return escaped;
+        }
+        // Keep trailing backslashes outside the closing quote so they cannot escape it.
+        int end = escaped.length();
+        while (end > 0 && escaped.charAt(end - 1) == '\\') {
+            end--;
+        }
+        return "\"" + escaped.substring(0, end) + "\"" + escaped.substring(end);
     }
 
     private Element add(Element parent, String name, String... values) {
@@ -1400,7 +1421,11 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
         {
             final JavaExec exec = makeTask("runClient", JavaExec.class);
             ForgeProjectSupport.configureGameRun(project, exec, GRADLE_START_CLIENT, false);
-            project.afterEvaluate(project -> exec.workingDir(delayedFile("{RUN_DIR}")));
+            project.afterEvaluate(project -> {
+                exec.workingDir(delayedFile("{RUN_DIR}"));
+                // The build script has evaluated minecraft {} by this point.
+                exec.args(getExtension().getClientRunArgs());
+            });
             exec.doFirst(new MakeDirExist(delayedFile("{RUN_DIR}")));
             String[] jvmArgs = getExtension().getClientJvmArgs().isEmpty()
                     ? new String[0] : getExtension().getClientJvmArgs().toArray(new String[0]);
@@ -1413,7 +1438,11 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
         {
             final JavaExec exec = makeTask("runServer", JavaExec.class);
             ForgeProjectSupport.configureGameRun(project, exec, GRADLE_START_SERVER, true);
-            project.afterEvaluate(project -> exec.workingDir(delayedFile("{RUN_DIR}")));
+            project.afterEvaluate(project -> {
+                exec.workingDir(delayedFile("{RUN_DIR}"));
+                // The build script has evaluated minecraft {} by this point.
+                exec.args(getExtension().getServerRunArgs());
+            });
             exec.doFirst(new MakeDirExist(delayedFile("{RUN_DIR}")));
             String[] jvmArgs = getExtension().getServerJvmArgs().isEmpty()
                     ? new String[] {"-Dfml.ignoreInvalidMinecraftCertificates=true"}
