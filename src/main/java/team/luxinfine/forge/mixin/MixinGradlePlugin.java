@@ -22,31 +22,23 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-package team.luxinfine.forge.mixin.meta
+package team.luxinfine.forge.mixin;
 
-/**
- * Central cache for managing {@link Import Imports}
- */
-class Imports {
-    
-    /**
-     * Import cache 
-     */
-    private static Map<File, Import> imports = [:]
+import org.gradle.api.InvalidUserDataException;
+import org.gradle.api.Plugin;
+import org.gradle.api.Project;
 
-    /**
-     * Get import for file using array syntax
-     * 
-     * @param file Import jar file
-     * @return new or existing Import
-     */
-    static Import getAt(File file) {
-        Import imp = Imports.imports.get(file)
-        if (imp == null) {
-            imp = new Import(file).read()
-            Imports.imports.put(file, imp)
+public class MixinGradlePlugin implements Plugin<Project> {
+    @Override
+    public void apply(Project project) {
+        if (!project.getTasks().getNames().contains("genSrgs")) {
+            throw new InvalidUserDataException("Could not find task 'genSrgs' on " + project
+                    + ", ensure ForgeGradle is applied.");
         }
-        return imp
+        if (!MixinReobfuscation.isSupported(project)) {
+            throw new InvalidUserDataException("Could not find a supported ForgeGradle 'reobf' task or extension on "
+                    + project + ".");
+        }
+        project.getExtensions().create("mixin", MixinExtension.class, project);
     }
-    
 }
