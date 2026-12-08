@@ -32,6 +32,7 @@
 - Оптимизация decompile таска: По умолчанию он очень долгий, в среднем выполняется около минуты. Оказалось, ForgeGradle валидирует .java классы игры после применения патчей путем попытки компиляции через javac команду. Это очень дорого. Заменено на ручную проверку парности скобок в коде, что дает тот же эффект валидации патчей, но в разы быстрее
 - Декомпилированный майнкрафтфордж артефакт теперь кешируется в mavenLocal, что позволяет выполнять setupDecompWorkspace новых проектов без полной декомпиляции игры (процесс долгий, тк fernflower однопоточный)
 - Поддержка 1.7.10 и 1.12.2 одним плагином
+- Встроенная поддержка Sponge Mixins (Отдельно ставить MixinGradle не нужно)
 - Поддержка clientRunArgs и serverRunArgs в minecraft блоке для 1.7.10
 
 ### Пример подключения плагина:
@@ -90,23 +91,44 @@ minecraft {
 }
 ```
 
-### Требования
-- Gradle 6.7 (С этой версии введен toolchain api)
-- JDK 8 (для запуска игры в IDE) и JDK 17-21 для запуска gradle
-
-### Mixin для 1.7.10 и 1.12.2
+### Mixins
+Этот плагин предоставляет встроенный плагин для Sponge Mixins. Ставить отдельный MixinGradle не требуется
 ```groovy
 apply plugin: 'org.spongepowered.mixin'
 
+repositories {
+    mavenCentral()
+    maven { url 'https://repo.spongepowered.org/repository/maven-public/' }
+}
+
+dependencies {
+    implementation 'org.spongepowered:mixin:0.8.7'
+    annotationProcessor 'org.spongepowered:mixin:0.8.7:processor'
+}
+
 mixin {
-    add sourceSets.main, 'mixins.<my_mod>.refmap.json'
+    add sourceSets.main, 'mixins.my_mod.refmap.json'
 }
 
 minecraft {
     clientRunArgs = ['--tweakClass', 'org.spongepowered.asm.launch.MixinTweaker']
-    serverRunArgs = ['--tweakClass', 'org.spongepowered.asm.launch.MixinTweaker']
+    // Раскомментируйте, если нужны миксины при runServer:
+    // serverRunArgs = ['--tweakClass', 'org.spongepowered.asm.launch.MixinTweaker']
+}
+
+jar {
+    manifest.attributes(
+        'TweakClass': 'org.spongepowered.asm.launch.MixinTweaker',
+        'MixinConfigs': 'mixins.my_mod.json'
+    )
 }
 ```
+В `src/main/resources/mixins.my_mod.json` укажите
+`"refmap": "mixins.my_mod.refmap.json"` и перечислите свои классы миксинов.
+ForgeGradle подключает сборочную интеграцию, но не встраивает Sponge Mixin в
+готовый JAR мода: при запуске вне Gradle рантайм Mixin должен быть установлен
+в сборке.
 
-В зависимостях мода оставьте совместимые с ним Sponge Mixin и его
-annotation processor. В конфиге миксинов укажите то же имя refmap.
+### Требования
+- Gradle 6.7 (С этой версии введен toolchain api)
+- JDK 8 (для запуска игры в IDE) и JDK 17-21 для запуска gradle
