@@ -1,6 +1,5 @@
 package net.minecraftforge.gradle.tasks;
 
-import com.anatawa12.forge.gradle.separated.SeparatedLauncher;
 import groovy.lang.Closure;
 import net.minecraftforge.gradle.delayed.DelayedString;
 import net.minecraftforge.gradle.tasks.abstractutil.CachedTask;
@@ -32,13 +31,7 @@ public class MergeJarsTask extends CachedTask {
 
     @TaskAction
     public void doTask() throws IOException {
-        new SeparatedLauncher("mergeJars")
-                .arg(getMergeCfg())
-                .arg(getClient())
-                .arg(getServer())
-                .arg(getMcVersion())
-                .arg(getOutJar())
-                .run(getProject());
+        new LegacyJarMerger(getMergeCfg(), getClient(), getServer(), getMcVersion(), getOutJar()).merge();
     }
 
     public static byte[] getClassBytes(String name) {

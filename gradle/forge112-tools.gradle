@@ -1,0 +1,166 @@
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.commons.ClassRemapper
+import org.objectweb.asm.commons.Remapper
+
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+buildscript {
+    repositories { mavenCentral() }
+    dependencies { classpath 'org.ow2.asm:asm-commons:9.10.1' }
+}
+
+// Keep only the versions whose APIs or output differ in private packages.
+// Gradle and the plugin's common runtime dependencies are not copied.
+def toolsByConfiguration = [
+        forge112Formatter: ['com.github.abrarsyed.jastyle:jAstyle:1.3', 'com/github/abrarsyed/jastyle/', 'team/luxinfine/forge/mc1_12/tooling/jastyle/'],
+        forge112Injector : ['de.oceanlabs.mcp:mcinjector:3.4-SNAPSHOT', 'de/oceanlabs/mcp/mcinjector/', 'team/luxinfine/forge/mc1_12/tooling/mcinjector/'],
+        forge112Ranges   : ['net.minecraftforge:Srg2Source:5.0.13', 'net/minecraftforge/srg2source/', 'team/luxinfine/forge/mc1_12/tooling/srg2source/'],
+        legacyMergeAsm : ['org.ow2.asm:asm-debug-all:5.2', 'org/objectweb/asm/', 'net/minecraftforge/gradle/internal/mergeasm/'],
+]
+toolsByConfiguration.each { name, spec ->
+    configurations.create(name) {
+        canBeConsumed = false
+        transitive = false
+    }
+    dependencies.add(name, spec[0])
+}
+
+// Eclipse splits packages across modules signed with different certificates.
+// Package one shared JDT classpath, without the input JAR signature metadata.
+configurations.create('forgeEclipse') {
+    canBeConsumed = false
+}
+dependencies {
+    forgeEclipse 'org.eclipse.jdt:org.eclipse.jdt.core:3.26.0'
+    forgeEclipse 'org.eclipse.platform:org.eclipse.core.commands:3.9.800'
+    forgeEclipse 'org.eclipse.platform:org.eclipse.core.contenttype:3.7.1000'
+    forgeEclipse 'org.eclipse.platform:org.eclipse.core.expressions:3.7.100'
+    forgeEclipse 'org.eclipse.platform:org.eclipse.core.filesystem:1.7.700'
+    forgeEclipse 'org.eclipse.platform:org.eclipse.core.jobs:3.11.0'
+    forgeEclipse 'org.eclipse.platform:org.eclipse.core.resources:3.14.0'
+    forgeEclipse 'org.eclipse.platform:org.eclipse.core.runtime:3.22.0'
+    forgeEclipse 'org.eclipse.platform:org.eclipse.equinox.app:1.5.100'
+    forgeEclipse 'org.eclipse.platform:org.eclipse.equinox.common:3.14.100'
+    forgeEclipse 'org.eclipse.platform:org.eclipse.equinox.preferences:3.9.100'
+    forgeEclipse 'org.eclipse.platform:org.eclipse.equinox.registry:3.10.200'
+    forgeEclipse 'org.eclipse.platform:org.eclipse.osgi:3.18.400'
+    forgeEclipse 'org.eclipse.platform:org.eclipse.text:3.11.0'
+    forgeEclipse 'org.osgi:org.osgi.service.prefs:1.1.2'
+    forgeEclipse 'org.osgi:osgi.annotation:8.1.0'
+}
+
+def eclipseNotices = tasks.register('forgeEclipseNotices') {
+    inputs.files(configurations.forgeEclipse).withPathSensitivity(PathSensitivity.NAME_ONLY)
+    def output = layout.buildDirectory.dir('forge112-tools/eclipse-notices')
+    outputs.dir(output)
+    doLast {
+        project.sync {
+            into(output)
+            configurations.forgeEclipse.each { dependency ->
+                from(project.zipTree(dependency)) {
+                    include 'about.html', 'about_files/**', 'LICENSE*', 'NOTICE*', 'META-INF/LICENSE*', 'META-INF/NOTICE*'
+                    into dependency.name
+                }
+            }
+        }
+    }
+}
+
+def eclipseClasses = tasks.register('forgeEclipseJar', Jar) {
+    archiveFileName = 'forge-eclipse.jar'
+    destinationDirectory = layout.buildDirectory.dir('forge112-tools')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from({ configurations.forgeEclipse.sort { it.name }.collect { zipTree(it) } }) {
+        exclude 'META-INF/**', 'module-info.class', '.api_description', '.options', 'plugin.xml', 'plugin.properties',
+                'about.html', 'about_files/**', 'LICENSE*', 'NOTICE*'
+    }
+
+
+}
+
+def relocatedJar = layout.buildDirectory.file('forge112-tools/forge112-tools.jar')
+def relocate = tasks.register('relocateForge112Tools') {
+    inputs.files(toolsByConfiguration.keySet().collect { configurations.getByName(it) }).withPathSensitivity(PathSensitivity.NONE)
+    inputs.property('relocation', toolsByConfiguration)
+    outputs.file(relocatedJar)
+    doLast {
+        def file = relocatedJar.get().asFile
+        file.parentFile.mkdirs()
+        new ZipOutputStream(file.newOutputStream()).withCloseable { out ->
+            toolsByConfiguration.each { name, spec ->
+                String original = spec[1], target = spec[2]
+                def remapper = new Remapper() {
+                    @Override String map(String internalName) {
+                        internalName.startsWith(original) ? target + internalName.substring(original.length()) : internalName
+                    }
+                    @Override Object mapValue(Object value) {
+                        if (value instanceof String) {
+                            String prefix = original.replace('/', '.')
+                            if (value.startsWith(prefix)) return target.replace('/', '.') + value.substring(prefix.length())
+                        }
+                        return super.mapValue(value)
+                    }
+                }
+                new ZipFile(configurations.getByName(name).singleFile).withCloseable { zip ->
+                    Collections.list(zip.entries()).findAll { !it.directory }.sort { it.name }.each { entry ->
+                        String path = entry.name
+                        byte[] bytes
+                        if (path.startsWith(original) && path.endsWith('.class')) {
+                            if (name == 'legacyMergeAsm' && !path.substring(original.length()).matches('(?:tree/)?[^/]+[.]class')) return
+                            def writer = new ClassWriter(0)
+                            zip.getInputStream(entry).withCloseable { stream ->
+                                new ClassReader(stream).accept(new ClassRemapper(writer, remapper), 0)
+                            }
+                            path = remapper.map(path)
+                            bytes = writer.toByteArray()
+                        } else if (path.startsWith(original)) {
+                            path = remapper.map(path)
+                            bytes = zip.getInputStream(entry).withCloseable { it.bytes }
+                        } else if (path ==~ /(?i)(META-INF\/)?(LICENSE|NOTICE|COPYING).*/) {
+                            path = "META-INF/forge112/" + name + "/" + path.tokenize('/').last()
+                            bytes = zip.getInputStream(entry).withCloseable { it.bytes }
+                        } else {
+                            return
+                        }
+                        def result = new ZipEntry(path)
+                        result.time = 0
+                        out.putNextEntry(result)
+                        out.write(bytes)
+                        out.closeEntry()
+                    }
+                }
+            }
+        }
+    }
+}
+
+def relocatedTools = files(relocatedJar).builtBy(relocate)
+dependencies {
+    compileOnly files(eclipseClasses)
+    testImplementation files(eclipseClasses)
+    compileOnly relocatedTools
+    testImplementation relocatedTools
+    implementation 'org.ow2.asm:asm-commons:9.10.1'
+    implementation 'net.sf.opencsv:opencsv:2.3'
+    implementation 'net.sf.trove4j:trove4j:3.0.3'
+    implementation 'com.github.tony19:named-regexp:0.2.6'
+    implementation 'net.minecraftforge:forgeflower:1.0.342-SNAPSHOT'
+    implementation 'org.apache.httpcomponents:httpclient:4.5.13'
+    implementation 'org.apache.httpcomponents:httpmime:4.5.13'
+    testImplementation 'junit:junit:4.13.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.9.3'
+}
+
+tasks.named('jar', Jar) {
+    dependsOn relocate, eclipseClasses, eclipseNotices
+    from(eclipseNotices) { into "META-INF/licenses/eclipse" }
+    from(eclipseClasses.flatMap { it.archiveFile }.map { zipTree(it.asFile).matching { exclude "META-INF/MANIFEST.MF" } })
+    from(relocatedJar.map { zipTree(it.asFile) })
+}
+
+tasks.named('test', Test) {
+    jvmArgs '--add-opens=java.base/java.lang=ALL-UNNAMED'
+}

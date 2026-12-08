@@ -1,6 +1,5 @@
 package net.minecraftforge.gradle.common;
 
-import com.anatawa12.forge.gradle.separated.SeparatedLauncher;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.io.ByteStreams;
@@ -30,7 +29,6 @@ import org.gradle.api.artifacts.repositories.FlatDirectoryArtifactRepository;
 import org.gradle.api.artifacts.repositories.MavenArtifactRepository;
 import org.gradle.api.logging.Logger;
 import org.gradle.api.tasks.Delete;
-import org.gradle.testfixtures.ProjectBuilder;
 
 import java.io.File;
 import java.io.IOException;
@@ -39,7 +37,6 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -95,27 +92,11 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
         // extension objects
         project.getExtensions().create(Constants.EXT_NAME_MC, getExtensionClass(), this);
 
-        // repos
-        project.allprojects(proj -> {
-            // the forge's repository doesn't have pom file.
-            addMavenRepo(proj, "forge", Constants.FORGE_MAVEN, false);
-            proj.getRepositories().mavenCentral();
-            addMavenRepo(proj, "minecraft", Constants.LIBRARY_URL);
-        });
+        ForgeProjectSupport.addMinecraftRepositories(project, Constants.FORGE_MAVEN, Constants.LIBRARY_URL);
 
         // do Mcp Snapshots Stuff
         setVersionInfoJson();
         project.getConfigurations().create(Constants.CONFIG_MCP_DATA);
-
-        // Separated module
-        {
-            project.getConfigurations().create(SeparatedLauncher.configurationName);
-            project.getDependencies().add(SeparatedLauncher.configurationName, SEPARATED_DEPENDENCY);
-            MavenArtifactRepository repo = addMavenRepo(project, "jitpack-for-forgegradle-separated", JITPACK_MAVEN);
-            // if supported by gradle, limit to separated module
-            GradleVersionUtils.ifAfter("5.1",
-                    () -> repo.content(desc -> desc.includeModule(SEPARATED_GROUP, SEPARATED_NAME)));
-        }
 
         // after eval
         project.afterEvaluate(project -> {
@@ -259,11 +240,6 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
         return version;
     }
 
-    private static final String JITPACK_MAVEN = "https://jitpack.io";
-    private static final String SEPARATED_GROUP = "com.github.LuxinfineTeam.ForgeGradle-1_2";
-    private static final String SEPARATED_NAME = "separated";
-    /** this fork is published to jitpack, ForgeGradle and separated being two modules of it */
-    private static final String SEPARATED_DEPENDENCY = SEPARATED_GROUP + ":" + SEPARATED_NAME + ":main-SNAPSHOT";
 
     public void finalCall() {
     }
@@ -475,64 +451,28 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
         return makeTask(project, name, type);
     }
 
-    @SuppressWarnings("unchecked")
     public static <T extends Task> T makeTask(Project proj, String name, Class<T> type) {
-        HashMap<String, Object> map = new HashMap<>();
-        map.put("name", name);
-        map.put("type", type);
-        return (T) proj.task(map, name);
+        return ForgeProjectSupport.createTask(proj, name, type);
     }
 
     public static Project getProject(File buildFile, Project parent) {
-        ProjectBuilder builder = ProjectBuilder.builder();
-        if (buildFile != null) {
-            builder = builder.withProjectDir(buildFile.getParentFile())
-                    .withName(buildFile.getParentFile().getName());
-        } else {
-            builder = builder.withProjectDir(new File("."));
-        }
-
-        if (parent != null) {
-            builder = builder.withParent(parent);
-        }
-
-        Project project = builder.build();
-
-        if (buildFile != null) {
-            HashMap<String, String> map = new HashMap<>();
-            map.put("from", buildFile.getAbsolutePath());
-
-            project.apply(map);
-        }
-
-        return project;
+        return ForgeProjectSupport.buildProject(buildFile, parent);
     }
 
     public void applyExternalPlugin(String plugin) {
-        Map<String, Object> map = new HashMap<>();
-        map.put("plugin", plugin);
-        project.apply(map);
+        ForgeProjectSupport.applyExternalPlugin(project, plugin);
     }
 
-    public MavenArtifactRepository addMavenRepo(Project proj, final String name, final String url) {
+    public MavenArtifactRepository addMavenRepo(Project proj, String name, String url) {
         return addMavenRepo(proj, name, url, true);
     }
 
-    public MavenArtifactRepository addMavenRepo(final Project proj, final String name, final String url, final boolean usePom) {
-        return proj.getRepositories().maven(repo -> {
-            repo.setName(name);
-            repo.setUrl(url);
-            if (!usePom) {
-                GradleVersionUtils.ifAfter("4.5", () -> repo.metadataSources(MavenArtifactRepository.MetadataSources::artifact));
-            }
-        });
+    public MavenArtifactRepository addMavenRepo(Project proj, String name, String url, boolean usePom) {
+        return ForgeProjectSupport.addMavenRepo(proj, name, url, usePom);
     }
 
-    public FlatDirectoryArtifactRepository addFlatRepo(Project proj, final String name, final Object... dirs) {
-        return proj.getRepositories().flatDir(repo -> {
-            repo.setName(name);
-            repo.dirs(dirs);
-        });
+    public FlatDirectoryArtifactRepository addFlatRepo(Project proj, String name, Object... dirs) {
+        return ForgeProjectSupport.addFlatRepo(proj, name, dirs);
     }
 
     protected String getWithEtag(String strUrl, File cache, File etagFile) {

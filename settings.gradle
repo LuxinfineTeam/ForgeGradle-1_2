@@ -1,3 +1,4 @@
 rootProject.name = 'ForgeGradle-1.2'
 
+// Keep the published CLI artifact working for older ForgeGradle versions.
 include 'separated'

@@ -61,7 +61,9 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -1219,8 +1221,28 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
 
     private String hashPluginCode() throws IOException, NoSuchAlgorithmException, URISyntaxException {
         File codeSource = new File(getClass().getProtectionDomain().getCodeSource().getLocation().toURI());
-        if (codeSource.isFile())
-            return sha256(codeSource);
+        if (codeSource.isFile()) {
+            // Changes confined to the 1.12.2 engine must not invalidate 1.7.10 workspaces.
+            // Hash the actual entries rather than ZIP timestamps or the compressed container.
+            StringBuilder manifest = new StringBuilder();
+            try (ZipFile zip = new ZipFile(codeSource)) {
+                Iterator<? extends ZipEntry> entries = zip.stream()
+                        .filter(entry -> !entry.isDirectory())
+                        .filter(entry -> !entry.getName().startsWith("team/luxinfine/forge/"))
+                        .filter(entry -> !entry.getName().startsWith("forge112/"))
+                        .filter(entry -> !entry.getName().startsWith("META-INF/forge112/"))
+                        .filter(entry -> !entry.getName().startsWith("edu/sc/seis/launch4j/"))
+                        .filter(entry -> !entry.getName().equals("META-INF/gradle-plugins/team.luxinfine.forge.properties"))
+                        .sorted(Comparator.comparing(ZipEntry::getName)).iterator();
+                while (entries.hasNext()) {
+                    ZipEntry entry = entries.next();
+                    try (java.io.InputStream stream = zip.getInputStream(entry)) {
+                        manifest.append(entry.getName()).append('\0').append(sha256(stream)).append('\n');
+                    }
+                }
+            }
+            return sha256(manifest.toString().getBytes(StandardCharsets.UTF_8));
+        }
         String classResource = "/" + getClass().getName().replace('.', '/') + ".class";
         try (java.io.InputStream stream = getClass().getResourceAsStream(classResource)) {
             return stream == null ? "unavailable" : sha256(stream);
@@ -1377,55 +1399,29 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
         // In gradle 4.2 or newer, workingDir be resolved immediately. So set workingDir in afterEvaluate.
         {
             final JavaExec exec = makeTask("runClient", JavaExec.class);
-            requireJava8(exec);
+            ForgeProjectSupport.configureGameRun(project, exec, GRADLE_START_CLIENT, false);
             project.afterEvaluate(project -> exec.workingDir(delayedFile("{RUN_DIR}")));
             exec.doFirst(new MakeDirExist(delayedFile("{RUN_DIR}")));
-            JavaExecSpecHelper.setMainClass(exec, GRADLE_START_CLIENT);
             String[] jvmArgs = getExtension().getClientJvmArgs().isEmpty()
                     ? new String[0] : getExtension().getClientJvmArgs().toArray(new String[0]);
             exec.jvmArgs((Object[]) jvmArgs);
             exec.args(getClientRunArgs());
-            exec.setStandardOutput(System.out);
-            exec.setErrorOutput(System.err);
 
-            exec.setGroup("ForgeGradle");
-            exec.setDescription("Runs the Minecraft client");
-
-            exec.dependsOn("makeStart");
             project.getTasks().getByPath("reobf").mustRunAfter(exec);
         }
 
         {
             final JavaExec exec = makeTask("runServer", JavaExec.class);
-            requireJava8(exec);
+            ForgeProjectSupport.configureGameRun(project, exec, GRADLE_START_SERVER, true);
             project.afterEvaluate(project -> exec.workingDir(delayedFile("{RUN_DIR}")));
             exec.doFirst(new MakeDirExist(delayedFile("{RUN_DIR}")));
-            JavaExecSpecHelper.setMainClass(exec, GRADLE_START_SERVER);
             String[] jvmArgs = getExtension().getServerJvmArgs().isEmpty()
                     ? new String[] {"-Dfml.ignoreInvalidMinecraftCertificates=true"}
                     : getExtension().getServerJvmArgs().toArray(new String[0]);
             exec.jvmArgs((Object[]) jvmArgs);
             exec.args(getServerRunArgs());
-            exec.setStandardOutput(System.out);
-            exec.setStandardInput(System.in);
-            exec.setErrorOutput(System.err);
 
-            exec.setGroup("ForgeGradle");
-            exec.setDescription("Runs the Minecraft Server");
-
-            exec.dependsOn("makeStart");
             project.getTasks().getByPath("reobf").mustRunAfter(exec);
-        }
-    }
-
-    private void requireJava8(final JavaExec exec) {
-        try {
-            JavaToolchainService toolchains = project.getExtensions().getByType(JavaToolchainService.class);
-            exec.getJavaLauncher().set(
-                    toolchains.launcherFor(spec -> spec.getLanguageVersion().set(JavaLanguageVersion.of(8)))
-            );
-        } catch (Throwable t) {
-            project.getLogger().error("Unsupported gradle version {}", project.getGradle().getGradleVersion(), t);
         }
     }
 

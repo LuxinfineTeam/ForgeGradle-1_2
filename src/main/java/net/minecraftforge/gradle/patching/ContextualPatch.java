@@ -80,6 +80,7 @@ public final class ContextualPatch {
     private int maxFuzz = 0;
     private boolean c14nWhitespace = false;
     private boolean c14nAccess = false;
+    private boolean ignoreModifierDifferences;
 
 
     private File context;
@@ -120,6 +121,14 @@ public final class ContextualPatch {
 
     public ContextualPatch setAccessC14N(boolean canonicalize) {
         this.c14nAccess = canonicalize;
+        this.ignoreModifierDifferences = false;
+        return this;
+    }
+
+    /** Forge 1.12.2 patches may add or remove a modifier, including final. */
+    public ContextualPatch ignoreModifierDifferences() {
+        this.c14nAccess = true;
+        this.ignoreModifierDifferences = true;
         return this;
     }
 
@@ -980,6 +989,9 @@ public final class ContextualPatch {
             }
             String[] t = target.split(" ");
             String[] h = hunk.split(" ");
+            if (ignoreModifierDifferences) {
+                return compareWithoutModifiers(t, h);
+            }
             if (t.length != h.length) {
                 return false;
             }
@@ -999,6 +1011,26 @@ public final class ContextualPatch {
         } else {
             return target.equals(hunk);
         }
+    }
+
+    private boolean compareWithoutModifiers(String[] target, String[] hunk) {
+        int i = 0, j = 0;
+        while (i < target.length && j < hunk.length) {
+            String actual = target[i], expected = hunk[j];
+            boolean actualModifier = isAccess(actual) || "final".equalsIgnoreCase(actual);
+            boolean expectedModifier = isAccess(expected) || "final".equalsIgnoreCase(expected);
+            if (actualModifier || expectedModifier) {
+                if (actualModifier) i++;
+                if (expectedModifier) j++;
+            } else {
+                if (!actual.equals(expected) && !(isLabel(actual) && isLabel(expected))) {
+                    return false;
+                }
+                i++;
+                j++;
+            }
+        }
+        return i == target.length && j == hunk.length;
     }
 
     private boolean isAccess(String data) {

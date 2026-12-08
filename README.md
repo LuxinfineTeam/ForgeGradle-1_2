@@ -1,4 +1,4 @@
-# ForgeGradle 1.2 extended
+# ForgeGradle by LuxinfineTeam
 Это форк проекта https://github.com/anatawa12/ForgeGradle-1.2/
 
 ### Список изменений:
@@ -31,6 +31,7 @@
 - Добавлен таск resetGeneratedWorkspaceCache для принудительного сброса mcforge артефакта (после него нужно вызвать setupDecompWorkspace для перегенерации)
 - Оптимизация decompile таска: По умолчанию он очень долгий, в среднем выполняется около минуты. Оказалось, ForgeGradle валидирует .java классы игры после применения патчей путем попытки компиляции через javac команду. Это очень дорого. Заменено на ручную проверку парности скобок в коде, что дает тот же эффект валидации патчей, но в разы быстрее
 - Декомпилированный майнкрафтфордж артефакт теперь кешируется в mavenLocal, что позволяет выполнять setupDecompWorkspace новых проектов без полной декомпиляции игры (процесс долгий, тк fernflower однопоточный)
+- Поддержка 1.7.10 и 1.12.2 одним плагином
 
 ### Пример подключения плагина:
 ```groovy
@@ -49,7 +50,9 @@ buildscript {
     }
 }
 
+//Если 1.7.10 - forge, если 1.12.2 - net.minecraftforge.gradle.forge 
 apply plugin: 'forge'
+//apply plugin: 'net.minecraftforge.gradle.forge'
 
 [compileJava, compileTestJava]*.options*.encoding = 'UTF-8'
 compileJava { options.release = 8 }
@@ -60,7 +63,9 @@ base {
 }
 
 minecraft {
+    //Поддерживаются 1.7.10 и 1.12.2 версии
     version = "1.7.10-10.13.4.1614-1.7.10"
+    //version = "1.12.2-14.23.5.2847"
     replace '@VERSION@', version
     
     // Можно задать аргументы запуска, опционально

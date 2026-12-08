@@ -48,9 +48,13 @@ tasks.named('compileTemplatesJava', JavaCompile) {
     destinationDirectory = layout.buildDirectory.dir('templates-classes')
 }
 
-// Автоматически синхронизируем перед processResources
+apply from: 'gradle/forge112-tools.gradle'
+
 tasks.named('processResources') {
     dependsOn tasks.named('syncTemplatesToResources')
+    filesMatching('forge112/forgegradle.version.txt') {
+        expand(version: '2.3-1.0.9-hybrid')
+    }
 }
 
 // Также добавляем зависимость для sourcesJar
@@ -120,26 +124,9 @@ dependencies {
     // mcp stuff
     implementation 'de.oceanlabs.mcp:RetroGuard:3.6.6'
     implementation 'de.oceanlabs.mcp:mcinjector:3.2-SNAPSHOT'
-    implementation 'net.minecraftforge:Srg2Source:4.2.7'
-
-    // pin jdt deps
-    // locked means locked due to java 8
-    implementation 'org.eclipse.jdt:org.eclipse.jdt.core:3.26.0'
-    implementation 'org.eclipse.platform:org.eclipse.core.commands:3.9.800'
-    implementation 'org.eclipse.platform:org.eclipse.core.contenttype:3.7.1000'
-    implementation 'org.eclipse.platform:org.eclipse.core.expressions:3.7.100'
-    implementation 'org.eclipse.platform:org.eclipse.core.filesystem:1.7.700'
-    implementation 'org.eclipse.platform:org.eclipse.core.jobs:3.11.0'
-    implementation 'org.eclipse.platform:org.eclipse.core.resources:3.14.0'
-    implementation 'org.eclipse.platform:org.eclipse.core.runtime:3.22.0'
-    implementation 'org.eclipse.platform:org.eclipse.equinox.app:1.5.100'
-    implementation 'org.eclipse.platform:org.eclipse.equinox.common:3.14.100'
-    implementation 'org.eclipse.platform:org.eclipse.equinox.preferences:3.9.100'
-    implementation 'org.eclipse.platform:org.eclipse.equinox.registry:3.10.200'
-    implementation 'org.eclipse.platform:org.eclipse.osgi:3.18.400'
-    implementation 'org.eclipse.platform:org.eclipse.text:3.11.0'
-    implementation 'org.osgi:org.osgi.service.prefs:1.1.2'
-    implementation 'org.osgi:osgi.annotation:8.1.0'
+    implementation('net.minecraftforge:Srg2Source:4.2.7') {
+        exclude group: 'org.eclipse.jdt', module: 'org.eclipse.jdt.core'
+    }
 
     // Stuff used in the GradleStart classes
     if (gradleStartDev) {
@@ -256,9 +243,19 @@ gradlePlugin {
             implementationClass = 'net.minecraftforge.gradle.user.patch.FmlUserPlugin'
         }
 
+        hybridForge {
+            id = 'team.luxinfine.forge'
+            implementationClass = 'team.luxinfine.forge.HybridForgePlugin'
+        }
+
         forge {
             id = 'forge'
             implementationClass = 'net.minecraftforge.gradle.user.patch.ForgeUserPlugin'
+        }
+
+        forge112 {
+            id = 'net.minecraftforge.gradle.forge'
+            implementationClass = 'team.luxinfine.forge.mc1_12.user.patcherUser.forge.ForgePlugin'
         }
     }
 }
