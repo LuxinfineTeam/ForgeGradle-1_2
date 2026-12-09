@@ -8,6 +8,7 @@ import com.google.common.collect.Multimap;
 import com.google.common.io.ByteStreams;
 import net.minecraftforge.gradle.ExecHelper;
 import net.minecraftforge.gradle.FileUtils;
+import net.minecraftforge.gradle.TemporaryFiles;
 import net.minecraftforge.gradle.JavaExecSpecHelper;
 import net.minecraftforge.gradle.ProjectBuildDirHelper;
 import net.minecraftforge.gradle.common.BaseExtension;
@@ -72,15 +73,20 @@ public class DecompileTask extends CachedTask {
      */
     @TaskAction
     protected void doMCPStuff() throws Throwable {
-        // define files.
-        File temp = new File(getTemporaryDir(), getInJar().getName());
         long start = System.currentTimeMillis();
+        File temporaryDir = getTemporaryDir();
+        File extracted = Files.createTempDirectory(temporaryDir.toPath(), "fernflower-").toFile();
+        try {
+            getLogger().info("Decompiling Jar");
+            File input = getInJar();
+            decompile(input, extracted, getFernFlower());
 
-        getLogger().info("Decompiling Jar");
-        decompile(getInJar(), getTemporaryDir(), getFernFlower());
-
-        getLogger().info("Loading decompiled jar");
-        readJarAndFix(temp);
+            getLogger().info("Loading decompiled jar");
+            readJarAndFix(new File(extracted, input.getName()));
+        } finally {
+            getProject().delete(extracted);
+            TemporaryFiles.pruneEmptyDirectory(temporaryDir);
+        }
 
         getLogger().info("Applying MCP patches");
         if (getPatch().isFile()) {
@@ -122,35 +128,33 @@ public class DecompileTask extends CachedTask {
     }
 
     private void readJarAndFix(final File jar) throws IOException {
-        // begin reading jar
-        final ZipInputStream zin = new ZipInputStream(Files.newInputStream(jar.toPath()));
-        ZipEntry entry;
-        String fileStr;
+        try (ZipInputStream zin = new ZipInputStream(Files.newInputStream(jar.toPath()))) {
+            ZipEntry entry;
+            String fileStr;
 
-        BaseExtension exten = extensions.getByType(BaseExtension.class);
-        boolean fixInterfaces = !exten.getVersion().equals("1.7.2");
+            BaseExtension exten = extensions.getByType(BaseExtension.class);
+            boolean fixInterfaces = !exten.getVersion().equals("1.7.2");
 
-        while ((entry = zin.getNextEntry()) != null) {
-            // no META or dirs. wel take care of dirs later.
-            if (entry.getName().contains("META-INF")) {
-                continue;
-            }
+            while ((entry = zin.getNextEntry()) != null) {
+                // no META or dirs. wel take care of dirs later.
+                if (entry.getName().contains("META-INF")) {
+                    continue;
+                }
 
-            // resources or directories.
-            if (entry.isDirectory() || !entry.getName().endsWith(".java")) {
-                resourceMap.put(entry.getName(), ByteStreams.toByteArray(zin));
-            } else {
-                // source!
-                fileStr = new String(ByteStreams.toByteArray(zin), Charset.defaultCharset());
+                // resources or directories.
+                if (entry.isDirectory() || !entry.getName().endsWith(".java")) {
+                    resourceMap.put(entry.getName(), ByteStreams.toByteArray(zin));
+                } else {
+                    // source!
+                    fileStr = new String(ByteStreams.toByteArray(zin), Charset.defaultCharset());
 
-                // fix
-                fileStr = FFPatcher.processFile(new File(entry.getName()).getName(), fileStr, fixInterfaces);
+                    // fix
+                    fileStr = FFPatcher.processFile(new File(entry.getName()).getName(), fileStr, fixInterfaces);
 
-                sourceMap.put(entry.getName(), fileStr);
+                    sourceMap.put(entry.getName(), fileStr);
+                }
             }
         }
-
-        zin.close();
     }
 
     private void applySingleMcpPatch(File patchFile) throws Throwable {

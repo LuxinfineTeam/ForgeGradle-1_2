@@ -1,5 +1,6 @@
 package net.minecraftforge.gradle.tasks;
 
+import com.google.common.io.ByteStreams;
 import net.minecraftforge.gradle.FileUtils;
 import net.minecraftforge.gradle.common.Constants;
 import net.minecraftforge.gradle.delayed.DelayedFile;
@@ -17,13 +18,17 @@ import org.gradle.work.DisableCachingByDefault;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.*;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaFileObject;
@@ -73,7 +78,7 @@ public class ProcessSrcJarTask extends EditJarTask {
 
             if (stage.patchDir != null) {
                 getLogger().lifecycle("Applying {} patches", stage.name);
-                applyPatchStage(stage.name, stage.getPatchFiles());
+                applyPatchStage(stage.name, stage.readPatches());
             }
             rollbackInvalidSources(sourceSnapshot, stage.name);
         }
@@ -184,9 +189,10 @@ public class ProcessSrcJarTask extends EditJarTask {
     }
 
     public void applyPatchStage(String stage, FileCollection patchFiles) throws Exception {
-        getLogger().info("Reading patches for stage {}", stage);
-        ArrayList<PatchedFile> patches = readPatches(patchFiles);
+        applyPatchStage(stage, readPatches(patchFiles));
+    }
 
+    private void applyPatchStage(String stage, List<PatchedFile> patches) throws Exception {
         boolean fuzzed = false;
 
         getLogger().info("Applying patches for stage {}", stage);
@@ -204,9 +210,8 @@ public class ProcessSrcJarTask extends EditJarTask {
                 // catch failed patches
                 if (!report.getStatus().isSuccess()) {
                     File reject = patch.makeRejectFile();
-                    if (reject.exists()) {
-                        reject.delete();
-                    }
+                    Files.createDirectories(reject.toPath().getParent());
+                    Files.deleteIfExists(reject.toPath());
                     getLogger().log(LogLevel.ERROR, "Patching failed: {} {}", PROVIDER.strip(report.getTarget()), report.getFailure().getMessage());
                     // now spit the hunks
                     int failed = 0;
@@ -329,16 +334,20 @@ public class ProcessSrcJarTask extends EditJarTask {
     }
 
     private class PatchedFile {
-        public final File fileToPatch;
+        public final File rejectFile;
         public final ContextualPatch patch;
 
         public PatchedFile(File file) throws IOException {
-            this.fileToPatch = file;
-            this.patch = ContextualPatch.create(FileUtils.readString(file, Charset.defaultCharset()), PROVIDER).setAccessC14N(true).setMaxFuzz(getMaxFuzz());
+            this(new File(file.getParentFile(), file.getName() + ".rej"), FileUtils.readString(file, Charset.defaultCharset()));
+        }
+
+        public PatchedFile(File reject, String source) {
+            this.rejectFile = reject;
+            this.patch = ContextualPatch.create(source, PROVIDER).setAccessC14N(true).setMaxFuzz(getMaxFuzz());
         }
 
         public File makeRejectFile() {
-            return new File(fileToPatch.getParentFile(), fileToPatch.getName() + ".rej");
+            return rejectFile;
         }
     }
 
@@ -408,10 +417,40 @@ public class ProcessSrcJarTask extends EditJarTask {
             File patch = getProject().file(patchDir);
             if (patch.isDirectory())
                 return getProject().fileTree(patch);
-            else if (patch.getPath().endsWith("zip") || patch.getPath().endsWith("jar"))
-                return getProject().zipTree(patch);
-            else
-                return getProject().files(patch);
+            return getProject().files(patch);
+        }
+
+        public List<PatchedFile> readPatches() throws IOException {
+            File patch = getProject().file(patchDir);
+            if (!patch.isFile() || !(patch.getName().endsWith(".zip") || patch.getName().endsWith(".jar"))) {
+                return ProcessSrcJarTask.this.readPatches(getPatchFiles());
+            }
+
+            // Preserve Gradle zipTree's name order, but read patches from the ZIP
+            // rather than creating a second project-local copy of the archive.
+            Path logs = getProject().getLayout().getBuildDirectory().get().getAsFile().toPath()
+                    .resolve("logs/forgegradle/patch-rejects").toAbsolutePath().normalize();
+            List<PatchedFile> patches = new ArrayList<>();
+            try (ZipFile zip = new ZipFile(patch)) {
+                Map<String, ZipEntry> entries = new TreeMap<>();
+                Enumeration<? extends ZipEntry> source = zip.entries();
+                while (source.hasMoreElements()) {
+                    ZipEntry entry = source.nextElement();
+                    if (!entry.isDirectory() && entry.getName().endsWith(".patch")) {
+                        entries.put(entry.getName(), entry);
+                    }
+                }
+                for (ZipEntry entry : entries.values()) {
+                    Path reject = logs.resolve(name).resolve(entry.getName() + ".rej").normalize();
+                    if (!reject.startsWith(logs)) {
+                        throw new IOException("Invalid patch path: " + entry.getName());
+                    }
+                    try (InputStream input = zip.getInputStream(entry)) {
+                        patches.add(new PatchedFile(reject.toFile(), new String(ByteStreams.toByteArray(input), Charset.defaultCharset())));
+                    }
+                }
+            }
+            return patches;
         }
 
         public FileCollection getInjects() {

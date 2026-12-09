@@ -60,6 +60,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -145,6 +146,11 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
         task.setDescription("DevWorkspace + the deobfuscated Minecraft source linked as a source jar.");
         task.setGroup("ForgeGradle");
         if (wrapperArtifact) task.dependsOn("genWrapperArtifact");
+
+        CleanForgeWorkspaceScratch cleanScratch = makeTask("cleanForgeWorkspaceScratch", CleanForgeWorkspaceScratch.class);
+        cleanScratch.setLegacyScratch(true);
+        // Keep Gradle's incremental compiler state, logs and final artifacts.
+        configureWorkspaceScratchCleanup(cleanScratch);
 
         makeTask("resolveGeneratedWorkspace", DefaultTask.class).setGroup("ForgeGradle");
         Task resetGeneratedWorkspaceCache = makeTask("resetGeneratedWorkspaceCache", DefaultTask.class);
@@ -1038,6 +1044,15 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
                     isValidArchive(generatedWorkspaceArtifact(CLASSIFIER_DEOBF_SRG)));
             writePom.finalizedBy(cleanup);
             project.getTasks().getByName("resolveGeneratedWorkspace").finalizedBy(writePom);
+        });
+    }
+
+    private void configureWorkspaceScratchCleanup(CleanForgeWorkspaceScratch cleanup) {
+        Set<String> workspaceTasks = new HashSet<>(Arrays.asList("setupCIWorkspace", "setupDevWorkspace",
+                "setupDecompWorkspace", "deobfBinJar", "deobfuscateJar", "processSources", "makeStart"));
+        project.getTasks().matching(task -> workspaceTasks.contains(task.getName())).configureEach(task -> {
+            task.finalizedBy(cleanup);
+            cleanup.mustRunAfter(task);
         });
     }
 

@@ -3,6 +3,7 @@ package net.minecraftforge.gradle.tasks;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.io.Resources;
 import groovy.lang.Closure;
+import net.minecraftforge.gradle.TemporaryFiles;
 import net.minecraftforge.gradle.common.Constants;
 import net.minecraftforge.gradle.delayed.DelayedFile;
 import org.gradle.api.DefaultTask;
@@ -41,9 +42,22 @@ public class CreateStartTask extends DefaultTask {
             replacements.put(entry.getKey(), resolveString(entry.getValue()));
         }
 
-        // set the output of the files
-        File resourceDir = compile ? new File(getTemporaryDir(), "extracted") : getStartOut();
+        if (!compile) {
+            generateStart(getStartOut());
+            return;
+        }
 
+        File temporaryDir = getTemporaryDir();
+        File extracted = Files.createTempDirectory(temporaryDir.toPath(), "extracted-").toFile();
+        try {
+            generateStart(extracted);
+        } finally {
+            getProject().delete(extracted);
+            TemporaryFiles.pruneEmptyDirectory(temporaryDir);
+        }
+    }
+
+    private void generateStart(File resourceDir) throws IOException {
         // replace and extract
         for (Entry<String, String> resEntry : resources.entrySet()) {
             String out = resEntry.getValue();

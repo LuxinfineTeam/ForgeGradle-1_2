@@ -5,6 +5,7 @@ import de.oceanlabs.mcp.mcinjector.MCInjectorImpl;
 import net.md_5.specialsource.*;
 import net.md_5.specialsource.provider.JarProvider;
 import net.md_5.specialsource.provider.JointProvider;
+import net.minecraftforge.gradle.TemporaryFiles;
 import net.minecraftforge.gradle.common.BaseExtension;
 import net.minecraftforge.gradle.delayed.DelayedFile;
 import net.minecraftforge.gradle.json.JsonFactory;
@@ -104,31 +105,26 @@ public class ProcessJarTask extends CachedTask {
 
     @TaskAction
     public void doTask() throws IOException {
-        // make stuff into files.
-        File tempObfJar = new File(getTemporaryDir(), "deobfed.jar"); // courtesy of gradle temp dir.
-        File out = isClean ? getOutCleanJar() : getOutDirtyJar();
-        File tempExcJar = stripSynthetics ? new File(getTemporaryDir(), "excpeted.jar") : out; // courtesy of gradle temp dir.
+        try (TemporaryFiles scratch = new TemporaryFiles(getTemporaryDir(), true)) {
+            File tempObfJar = scratch.create("deobfed-", ".jar");
+            File out = isClean ? getOutCleanJar() : getOutDirtyJar();
+            File tempExcJar = stripSynthetics ? scratch.create("excepted-", ".jar") : out;
 
-        // make the ATs list.. its a Set to avoid duplication.
-        Set<File> ats = new HashSet<>();
-        for (DelayedFile obj : this.ats) {
-            ats.add(getProject().file(obj).getCanonicalFile());
-        }
+            Set<File> ats = new HashSet<>();
+            for (DelayedFile obj : this.ats) {
+                ats.add(getProject().file(obj).getCanonicalFile());
+            }
 
-        // deobf
-        getLogger().lifecycle("Applying SpecialSource...");
-        deobfJar(getInJar(), tempObfJar, getSrg(), ats);
+            getLogger().lifecycle("Applying SpecialSource...");
+            deobfJar(getInJar(), tempObfJar, getSrg(), ats);
 
-        File log = getLog();
+            getLogger().lifecycle("Applying Exceptor...");
+            applyExceptor(tempObfJar, tempExcJar, getExceptorCfg(), getLog(), ats, scratch);
 
-        // apply exceptor
-        getLogger().lifecycle("Applying Exceptor...");
-        applyExceptor(tempObfJar, tempExcJar, getExceptorCfg(), log, ats);
-
-        if (stripSynthetics) {
-            // strip out synthetics that arnt from enums..
-            getLogger().lifecycle("Stripping synthetics...");
-            stripSynthetics(tempExcJar, out);
+            if (stripSynthetics) {
+                getLogger().lifecycle("Stripping synthetics...");
+                stripSynthetics(tempExcJar, out);
+            }
         }
     }
 
@@ -246,6 +242,13 @@ public class ProcessJarTask extends CachedTask {
     }
 
     public void applyExceptor(File inJar, File outJar, File config, File log, Set<File> ats) throws IOException {
+        try (TemporaryFiles scratch = new TemporaryFiles(getTemporaryDir(), true)) {
+            applyExceptor(inJar, outJar, config, log, ats, scratch);
+        }
+    }
+
+    private void applyExceptor(File inJar, File outJar, File config, File log, Set<File> ats,
+                               TemporaryFiles scratch) throws IOException {
         String json = null;
         File getJson = getExceptorJson();
         if (getJson != null) {
@@ -274,7 +277,7 @@ public class ProcessJarTask extends CachedTask {
                     }
                 }
             }
-            File jsonTmp = new File(this.getTemporaryDir(), "transformed.json");
+            File jsonTmp = scratch.create("transformed-", ".json");
             json = jsonTmp.getCanonicalPath();
             Files.write(jsonTmp.toPath(), JsonFactory.GSON.toJson(struct).getBytes());
         }
