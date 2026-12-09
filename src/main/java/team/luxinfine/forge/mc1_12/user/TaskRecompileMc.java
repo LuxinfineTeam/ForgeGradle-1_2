@@ -33,7 +33,6 @@ import java.util.zip.ZipOutputStream;
 import team.luxinfine.forge.mc1_12.tasks.CreateStartTask;
 import team.luxinfine.forge.mc1_12.util.caching.Cached;
 import team.luxinfine.forge.mc1_12.util.caching.CachedTask;
-import team.luxinfine.forge.mc1_12.util.caching.MavenForgeWorkspace;
 
 import org.gradle.api.AntBuilder;
 import org.gradle.api.file.FileCollection;
@@ -73,38 +72,17 @@ public class TaskRecompileMc extends CachedTask
     @Cached
     @OutputFile
     private Object outJar;
-    private MavenForgeWorkspace workspaceCache;
-
-    public void setWorkspaceCache(MavenForgeWorkspace cache)
-    {
-        this.workspaceCache = cache;
-        setDoesCache(false);
-        // Maven artifacts live outside this task's local output and may have been removed.
-        getOutputs().upToDateWhen(task -> findPublishedVersion() != null);
-    }
-
-    public String findPublishedVersion()
-    {
-        if (workspaceCache == null || !getInSources().isFile()) return null;
-        JavaCompiler compiler = getJava8Compiler();
-        if (compiler == null) return null;
-        return workspaceCache.findVersion(this, getInSources(), getInResources(),
-                getProject().getConfigurations().getByName(classpath),
-                compiler.getMetadata().getInstallationPath().getAsFile());
-    }
 
     @TaskAction
     public void doStuff() throws IOException
     {
+        recompile(getJava8Compiler(), getProject().getConfigurations().getByName(classpath));
+    }
+
+    public File javaHomeForWorkspace()
+    {
         JavaCompiler compiler = getJava8Compiler();
-        FileCollection compileClasspath = getProject().getConfigurations().getByName(classpath);
-        if (workspaceCache != null && compiler != null)
-        {
-            workspaceCache.recompile(this, getInSources(), getInResources(), compileClasspath,
-                    compiler.getMetadata().getInstallationPath().getAsFile(), getOutJar(),
-                    () -> recompile(compiler, compileClasspath));
-        }
-        else recompile(compiler, compileClasspath);
+        return compiler == null ? null : compiler.getMetadata().getInstallationPath().getAsFile();
     }
 
     private void recompile(JavaCompiler compiler, FileCollection compileClasspath) throws IOException

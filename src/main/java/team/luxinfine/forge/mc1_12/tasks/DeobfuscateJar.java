@@ -38,6 +38,7 @@ import java.util.Set;
 import java.util.zip.ZipFile;
 
 import org.gradle.api.file.FileCollection;
+import org.gradle.api.logging.Logger;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFile;
 import org.gradle.api.tasks.InputFiles;
@@ -148,50 +149,49 @@ public class DeobfuscateJar extends CachedTask
         JarMapping mapping = new JarMapping();
         mapping.loadMappings(srg);
 
-        // load in ATs
-        ErroringRemappingAccessMap accessMap = new ErroringRemappingAccessMap(new File[] { getMethodCsv(), getFieldCsv() });
+        remapWithAccess(getLogger(), inJar, outJar, mapping, ats, getMethodCsv(), getFieldCsv(), failOnAtError, false);
+    }
 
-        getLogger().info("Using AccessTransformers...");
-        //Make SS shutup about access maps
+    /** Apply project ATs to an already recompiled MCP-named jar without rerunning MCInjector. */
+    public static void applyWorkspaceAccess(Logger logger, File inJar, File outJar,
+            Collection<File> ats, File methodCsv, File fieldCsv, boolean strict) throws IOException
+    {
+        remapWithAccess(logger, inJar, outJar, new JarMapping(), ats, methodCsv, fieldCsv, strict, true);
+    }
+
+    private static void remapWithAccess(Logger logger, File inJar, File outJar,
+            JarMapping mapping, Collection<File> ats, File methodCsv, File fieldCsv, boolean strict, boolean overlay) throws IOException
+    {
+        ErroringRemappingAccessMap accessMap = new ErroringRemappingAccessMap(new File[] {methodCsv, fieldCsv});
         for (File at : ats)
         {
-            getLogger().info("" + at);
+            logger.info("Using AccessTransformer {}", at);
             accessMap.loadAccessTransformer(at);
         }
-        //        System.setOut(tmp);
-
-        // make a processor out of the ATS and mappings.
         RemapperProcessor srgProcessor = new RemapperProcessor(null, mapping, null);
-
-        RemapperProcessor atProcessor = new RemapperProcessor(null, null, accessMap);
-        // make remapper
+        RemapperProcessor atProcessor = overlay ? new WorkspaceAccessProcessor(accessMap,
+                () -> accessMap.widenedPrivateMethod = false, () -> accessMap.widenedPrivateMethod)
+                : new RemapperProcessor(null, null, accessMap);
         JarRemapper remapper = new JarRemapper(srgProcessor, mapping, atProcessor);
-
-        // load jar
         try (Jar input = Jar.init(inJar))
         {
-            // ensure that inheritance provider is used
-            JointProvider inheritanceProviders = new JointProvider();
-            inheritanceProviders.add(new JarProvider(input));
-            mapping.setFallbackInheritanceProvider(inheritanceProviders);
-
-            // remap jar
+            JointProvider inheritance = new JointProvider();
+            inheritance.add(new JarProvider(input));
+            mapping.setFallbackInheritanceProvider(inheritance);
             remapper.remapJar(input, outJar);
-
-            // throw error for broken AT lines
-            if (accessMap.brokenLines.size() > 0 && failOnAtError)
-            {
-                getLogger().error("{} Broken Access Transformer lines:", accessMap.brokenLines.size());
-                for (String line : accessMap.brokenLines.values())
-                {
-                    getLogger().error(" ---  {}", line);
-                }
-
-                // TODO: add info for disabling
-
-                throw new RuntimeException("Your Access Transformers be broke!");
-            }
         }
+        if (!accessMap.brokenLines.isEmpty() && strict)
+        {
+            logger.error("{} Broken Access Transformer lines:", accessMap.brokenLines.size());
+            for (String line : accessMap.brokenLines.values()) logger.error(" ---  {}", line);
+            throw new IOException("Invalid Forge access transformers");
+        }
+    }
+
+    public void replaceAccessTransformers(Iterable<?> inputs)
+    {
+        ats.clear();
+        for (Object input : inputs) ats.add(input);
     }
 
     private int fixAccess(int access, String target)
@@ -520,6 +520,7 @@ public class DeobfuscateJar extends CachedTask
     {
         private final Map<String, String> renames     = Maps.newHashMap();
         public final Map<String, String>  brokenLines = Maps.newTreeMap();
+        private boolean widenedPrivateMethod;
 
         public ErroringRemappingAccessMap(File[] renameCsvs) throws IOException
         {
@@ -600,6 +601,8 @@ public class DeobfuscateJar extends CachedTask
                 // key added before is in format: package/class{method/field sig}
                 // and the key here is in format: package/class {method/field sig}
                 brokenLines.remove(key.replace(" ", ""));
+                if (key.indexOf('(') >= 0 && (oldAccess & ACC_PRIVATE) != 0 && (newAccess & ACC_PRIVATE) == 0)
+                    widenedPrivateMethod = true;
             }
         }
     }

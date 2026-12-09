@@ -109,6 +109,36 @@ public final class WorkspaceJarCache
         }
     }
 
+    String baseFingerprint(Iterable<File> gameFiles, Iterable<File> classpath, File javaHome)
+            throws IOException, java.net.URISyntaxException
+    {
+        Hasher key = Hashing.sha256().newHasher();
+        addString(key, "forge-1.12.2-layered-base-v1");
+        addString(key, System.getProperty("os.name"));
+        addString(key, System.getProperty("os.arch"));
+        addString(key, System.getProperty("java.runtime.version"));
+        addFiles(key, gameFiles);
+        addFiles(key, workspaceInputs);
+        addFiles(key, classpath);
+        addFiles(key, java8Inputs(javaHome));
+        addFile(key, new File(WorkspaceJarCache.class.getProtectionDomain().getCodeSource().getLocation().toURI()));
+        return key.hash().toString();
+    }
+
+    static String overlayFingerprint(Iterable<File> accessTransformers) throws IOException
+    {
+        Hasher key = Hashing.sha256().newHasher();
+        addString(key, "forge-1.12.2-access-transformers-v1");
+        boolean any = false;
+        for (File file : accessTransformers)
+        {
+            any = true;
+            key.putBytes(com.google.common.io.Files.asByteSource(file).hash(Hashing.sha256()).asBytes());
+        }
+        // Keep rule-file order: in particular, +f/-f can be order-dependent.
+        return any ? key.hash().toString() : null;
+    }
+
     String fingerprint(String stage, File input, File resources, Iterable<File> classpath, File javaHome)
             throws IOException, java.net.URISyntaxException
     {
@@ -240,7 +270,7 @@ public final class WorkspaceJarCache
         }
     }
 
-    static void copyAtomically(Path source, Path target) throws IOException
+    public static void copyAtomically(Path source, Path target) throws IOException
     {
         Files.createDirectories(target.getParent());
         Path temporary = Files.createTempFile(target.getParent(), ".fg-", ".tmp");

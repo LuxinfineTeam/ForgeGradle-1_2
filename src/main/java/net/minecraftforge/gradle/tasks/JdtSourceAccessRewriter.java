@@ -11,6 +11,10 @@ import org.eclipse.jdt.core.dom.FieldDeclaration;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.Modifier;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
+import org.eclipse.jdt.core.dom.ArrayType;
+import org.eclipse.jdt.core.dom.ParameterizedType;
+import org.eclipse.jdt.core.dom.SingleVariableDeclaration;
+import org.eclipse.jdt.core.dom.Type;
 import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 import org.eclipse.jdt.core.dom.rewrite.ListRewrite;
@@ -114,7 +118,9 @@ public final class JdtSourceAccessRewriter {
 
                     String name = node.isConstructor() ? "<init>" : node.getName().getIdentifier();
                     Map<String, Object[]> methods = (Map<String, Object[]>) change[4];
-                    Object[] member = methods.get(methodKey(name, node.parameters().size()));
+                    Object[] member = methods.get(methodKey(name, node, false));
+                    if (member == null) member = methods.get(methodKey(name, node, true));
+                    if (member == null) member = methods.get(methodKey(name, node.parameters().size()));
                     if (member != null) {
                         changed[0] |= applyModifiers(rewrite, ast, node, (Integer) member[0],
                                 (Boolean) member[1], (Boolean) member[2]);
@@ -154,6 +160,26 @@ public final class JdtSourceAccessRewriter {
         } finally {
             lastDiagnostics = diagnostics.toString();
         }
+    }
+
+    private static String methodKey(String name, MethodDeclaration method, boolean simple) {
+        StringBuilder key = new StringBuilder(name).append('[');
+        for (Object value : method.parameters()) {
+            SingleVariableDeclaration parameter = (SingleVariableDeclaration) value;
+            Type type = parameter.getType();
+            int dimensions = parameter.getExtraDimensions() + (parameter.isVarargs() ? 1 : 0);
+            if (type instanceof ArrayType) {
+                dimensions += ((ArrayType) type).getDimensions();
+                type = ((ArrayType) type).getElementType();
+            }
+            if (type instanceof ParameterizedType) type = ((ParameterizedType) type).getType();
+            String nameOfType = type.toString().replace('$', '.').replaceAll("\\s", "");
+            if (simple) nameOfType = nameOfType.substring(nameOfType.lastIndexOf('.') + 1);
+            key.append(nameOfType);
+            for (int i = 0; i < dimensions; i++) key.append("[]");
+            key.append(';');
+        }
+        return key.append(']').toString();
     }
 
     private static boolean applyModifiers(ASTRewrite rewrite, AST ast, BodyDeclaration node, int access,

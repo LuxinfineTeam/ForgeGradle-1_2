@@ -433,7 +433,7 @@ public abstract class UserBasePlugin<T extends UserBaseExtension> extends BasePl
 
                 // the recompiled jar exists, or the decomp task is part of the build
                 Task setupDecomp = project.getTasks().getByName(TASK_SETUP_DECOMP);
-                boolean isDecomp = project.file(recompiledJar).exists()
+                boolean isDecomp = hasSharedDevelopmentWorkspace() || project.file(recompiledJar).exists()
                         || project.getGradle().getStartParameter().getTaskNames().contains(TASK_SETUP_DECOMP)
                         || project.getGradle().getStartParameter().getTaskNames().contains(setupDecomp.getPath());
 
@@ -1021,6 +1021,11 @@ public abstract class UserBasePlugin<T extends UserBaseExtension> extends BasePl
         } catch (Exception e) {
             project.getLogger().warn("Failed to extract ATs from dependencies", e);
         }
+    }
+
+    protected boolean hasSharedDevelopmentWorkspace()
+    {
+        return false;
     }
 
     /**

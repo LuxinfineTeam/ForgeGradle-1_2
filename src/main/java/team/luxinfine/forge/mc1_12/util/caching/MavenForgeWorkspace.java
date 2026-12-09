@@ -27,14 +27,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import org.gradle.api.Task;
-
 /** The final Minecraft development library. The intermediate decompiler cache is not a Maven library. */
 public final class MavenForgeWorkspace
 {
     public static final String GROUP = "net.minecraftforge.generated";
     public static final String MODULE = "forgeSrc";
-    public static final String VERSION_PATTERN = "1[.]12[.]2-.+-fg[0-9a-f]{64}";
+    public static final String VERSION_PATTERN = "1[.]12[.]2-.+-fg[0-9a-f]{64}(-at[0-9a-f]{64})?";
 
     private final Path repository;
     private final String forgeVersion;
@@ -47,72 +45,23 @@ public final class MavenForgeWorkspace
         this.fingerprints = fingerprints;
     }
 
-    public String findVersion(Task task, File sources, File resources, Iterable<File> classpath, File javaHome)
+    public Entry base(Iterable<File> gameFiles, Iterable<File> classpath, File javaHome)
+            throws IOException, URISyntaxException
     {
-        Entry entry = lookup(task, sources, resources, classpath, javaHome);
-        return entry != null && entry.isComplete() ? entry.version : null;
+        return new Entry(repository, forgeVersion + "-fg" + fingerprints.baseFingerprint(gameFiles, classpath, javaHome));
     }
 
-    public void recompile(Task task, File sources, File resources, Iterable<File> classpath, File javaHome,
-                          File output, WorkspaceJarCache.Work work) throws IOException
+    public Entry overlay(Entry base, Iterable<File> accessTransformers) throws IOException
     {
-        Entry entry = lookup(task, sources, resources, classpath, javaHome);
-        if (entry == null)
-        {
-            work.run();
-            return;
-        }
-
-        boolean complete = entry.isComplete();
-        if (complete && !task.getProject().getGradle().getStartParameter().isRerunTasks())
-        {
-            try
-            {
-                WorkspaceJarCache.copyAtomically(entry.classes, output.toPath());
-                task.getLogger().lifecycle("ForgeGradle Maven workspace cache hit: {}:{}:{}", GROUP, MODULE, entry.version);
-                return;
-            }
-            catch (IOException e)
-            {
-                task.getLogger().warn("Could not restore ForgeGradle Maven workspace: {}", e.getMessage());
-            }
-        }
-
-        task.getLogger().lifecycle("ForgeGradle compiling workspace: {}:{}:{}", GROUP, MODULE, entry.version);
-        work.run();
-        if (!complete)
-        {
-            try
-            {
-                entry.publish(output.toPath(), sources.toPath());
-            }
-            catch (IOException e)
-            {
-                task.getLogger().warn("Could not publish ForgeGradle workspace to Maven Local: {}", e.getMessage());
-            }
-        }
+        String hash = WorkspaceJarCache.overlayFingerprint(accessTransformers);
+        return hash == null ? base : new Entry(repository, base.version + "-at" + hash);
     }
 
-    private Entry lookup(Task task, File sources, File resources, Iterable<File> classpath, File javaHome)
+    public static final class Entry
     {
-        if (!sources.isFile()) return null;
-        try
-        {
-            String hash = fingerprints.fingerprint("maven-recompile-v1", sources, resources, classpath, javaHome);
-            return new Entry(repository, forgeVersion + "-fg" + hash);
-        }
-        catch (IOException | URISyntaxException e)
-        {
-            task.getLogger().info("ForgeGradle Maven workspace not available yet: {}", e.getMessage());
-            return null;
-        }
-    }
-
-    static final class Entry
-    {
-        final String version;
-        final Path classes;
-        final Path sources;
+        public final String version;
+        public final Path classes;
+        public final Path sources;
         final Path pom;
 
         Entry(Path repository, String version)
@@ -125,12 +74,12 @@ public final class MavenForgeWorkspace
             pom = dir.resolve(base + ".pom");
         }
 
-        boolean isComplete()
+        public boolean isComplete()
         {
             return Files.isRegularFile(pom) && WorkspaceJarCache.validJar(classes) && WorkspaceJarCache.validJar(sources);
         }
 
-        void publish(Path binary, Path sourceArchive) throws IOException
+        public void publish(Path binary, Path sourceArchive) throws IOException
         {
             if (!WorkspaceJarCache.validJar(binary) || !WorkspaceJarCache.validJar(sourceArchive))
             {

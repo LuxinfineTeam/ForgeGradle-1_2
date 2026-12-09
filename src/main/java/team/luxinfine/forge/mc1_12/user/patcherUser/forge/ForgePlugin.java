@@ -23,18 +23,31 @@ package team.luxinfine.forge.mc1_12.user.patcherUser.forge;
 import static team.luxinfine.forge.mc1_12.common.Constants.CONFIG_MAPPINGS;
 import static team.luxinfine.forge.mc1_12.common.Constants.CONFIG_MCP_DATA;
 import static team.luxinfine.forge.mc1_12.common.Constants.REPLACE_MC_VERSION;
+import static team.luxinfine.forge.mc1_12.user.patcherUser.PatcherUserConstants.AT_USERDEV;
 import static team.luxinfine.forge.mc1_12.user.patcherUser.PatcherUserConstants.CONFIG_USERDEV;
+import static team.luxinfine.forge.mc1_12.user.patcherUser.PatcherUserConstants.JSON_USERDEV;
 import static team.luxinfine.forge.mc1_12.user.UserConstants.TASK_REOBF;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URISyntaxException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
 
 import org.gradle.api.Action;
+import org.gradle.api.DefaultTask;
+import org.gradle.api.GradleException;
+import org.gradle.api.Task;
 import org.gradle.api.artifacts.Configuration;
 import org.gradle.api.artifacts.repositories.MavenArtifactRepository;
+import org.gradle.api.file.FileCollection;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.api.tasks.bundling.Jar;
@@ -51,13 +64,20 @@ import team.luxinfine.forge.mc1_12.user.TaskSingleReobf;
 import team.luxinfine.forge.mc1_12.user.UserConstants;
 import team.luxinfine.forge.mc1_12.user.patcherUser.PatcherUserBasePlugin;
 import net.minecraftforge.gradle.GradleConfigurationException;
+import net.minecraftforge.gradle.tasks.ApplyAccessTransformersToSourcesTask;
 import team.luxinfine.forge.mc1_12.util.caching.MavenForgeWorkspace;
+import team.luxinfine.forge.mc1_12.util.caching.MavenForgeWorkspace.Entry;
 import team.luxinfine.forge.mc1_12.util.caching.WorkspaceJarCache;
 import team.luxinfine.forge.mc1_12.util.json.fgversion.FGVersion;
 import team.luxinfine.forge.mc1_12.util.json.fgversion.FGVersionWrapper;
 
 public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
 {
+    private Task publishWorkspace;
+    private File localWorkspaceJar;
+    private boolean sharedBaseExists;
+    private String publishedVersion;
+
     @SuppressWarnings({ "unchecked", "rawtypes" })
     @Override
     protected void applyUserPlugin()
@@ -148,32 +168,7 @@ public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
 
         super.afterEvaluate();
 
-        if (shareWorkspace)
-        {
-            DeobfuscateJar deobf = (DeobfuscateJar) project.getTasks().getByName(UserConstants.TASK_DEOBF);
-            WorkspaceJarCache cache = new WorkspaceJarCache(cacheFile("fg23-workspace"), project.files(
-                    project.getConfigurations().getByName(CONFIG_USERDEV),
-                    project.getConfigurations().getByName(CONFIG_MCP_DATA),
-                    project.getConfigurations().getByName(CONFIG_MAPPINGS)), deobf.getAts());
-            ((ApplyFernFlowerTask) project.getTasks().getByName(UserConstants.TASK_DECOMPILE)).setWorkspaceCache(cache);
-            MavenArtifactRepository local = project.getRepositories().mavenLocal(repo ->
-            {
-                repo.setName("ForgeGradle112MavenLocal");
-                // forgeSrc is shared with FG 1.7.10; only claim our version range.
-                repo.content(filter -> filter.includeVersionByRegex(
-                        MavenForgeWorkspace.GROUP.replace(".", "[.]"), MavenForgeWorkspace.MODULE,
-                        MavenForgeWorkspace.VERSION_PATTERN));
-            });
-            project.getRepositories().exclusiveContent(filter ->
-            {
-                filter.forRepositories(local);
-                filter.filter(content -> content.includeVersionByRegex(
-                        MavenForgeWorkspace.GROUP.replace(".", "[.]"), MavenForgeWorkspace.MODULE,
-                        MavenForgeWorkspace.VERSION_PATTERN));
-            });
-            MavenForgeWorkspace workspace = new MavenForgeWorkspace(new File(local.getUrl()), getApiVersion(ext), cache);
-            ((TaskRecompileMc) project.getTasks().getByName(UserConstants.TASK_RECOMPILE)).setWorkspaceCache(workspace);
-        }
+        if (shareWorkspace) configureLayeredWorkspace(ext);
 
         // add manifest things
         {
@@ -186,6 +181,152 @@ public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
         }
     }
 
+    private void configureLayeredWorkspace(ForgeExtension ext)
+    {
+        DeobfuscateJar deobf = (DeobfuscateJar) project.getTasks().getByName(UserConstants.TASK_DEOBF);
+        DeobfuscateJar bin = (DeobfuscateJar) project.getTasks().getByName(UserConstants.TASK_DEOBF_BIN);
+        File forgeAt = delayedFile(AT_USERDEV).call();
+        FileCollection accessTransformers = deobf.getAts();
+        deobf.replaceAccessTransformers(Collections.singletonList(forgeAt));
+
+        FileCollection markerInputs = project.files(
+                project.getConfigurations().getByName(CONFIG_USERDEV),
+                project.getConfigurations().getByName(CONFIG_MCP_DATA),
+                project.getConfigurations().getByName(CONFIG_MAPPINGS));
+        WorkspaceJarCache cache = new WorkspaceJarCache(cacheFile("fg23-workspace"), markerInputs, deobf.getAts());
+        ApplyFernFlowerTask decompiler = (ApplyFernFlowerTask) project.getTasks().getByName(UserConstants.TASK_DECOMPILE);
+        decompiler.setWorkspaceCache(cache);
+        TaskRecompileMc recompile = (TaskRecompileMc) project.getTasks().getByName(UserConstants.TASK_RECOMPILE);
+        MavenArtifactRepository local = project.getRepositories().mavenLocal(repo ->
+        {
+            repo.setName("ForgeGradle112MavenLocal");
+            repo.content(filter -> filter.includeVersionByRegex(
+                    MavenForgeWorkspace.GROUP.replace(".", "[.]"), MavenForgeWorkspace.MODULE,
+                    MavenForgeWorkspace.VERSION_PATTERN));
+        });
+        project.getRepositories().exclusiveContent(filter ->
+        {
+            filter.forRepositories(local);
+            filter.filter(content -> content.includeVersionByRegex(
+                    MavenForgeWorkspace.GROUP.replace(".", "[.]"), MavenForgeWorkspace.MODULE,
+                    MavenForgeWorkspace.VERSION_PATTERN));
+        });
+        MavenForgeWorkspace workspace = new MavenForgeWorkspace(new File(local.getUrl()), getApiVersion(ext), cache);
+
+        List<File> vanilla = Arrays.asList(delayedFile(Constants.JAR_CLIENT_FRESH).call(),
+                delayedFile(Constants.JAR_SERVER_FRESH).call());
+        Callable<Entry> computeBase = () ->
+        {
+            File javaHome = recompile.javaHomeForWorkspace();
+            if (javaHome == null) throw new GradleException("The Forge 1.12.2 workspace requires a Java 8 compiler.");
+            List<File> gameFiles = new ArrayList<>(vanilla);
+            if (recompile.getInResources() != null) gameFiles.add(recompile.getInResources());
+            return workspace.base(gameFiles, project.files(project.getConfigurations().getByName(recompile.getClasspath()),
+                    decompiler.getClasspath(), decompiler.getForkedClasspath()), javaHome);
+        };
+
+        // Don't resolve Minecraft's dependencies before userdev's version JSON has supplied them.
+        boolean rerun = project.getGradle().getStartParameter().isRerunTasks();
+        Entry knownBase = null;
+        if (!rerun && delayedFile(JSON_USERDEV).call().isFile() && vanilla.stream().allMatch(File::isFile))
+        {
+            try
+            {
+                Entry candidate = computeBase.call();
+                if (candidate.isComplete())
+                {
+                    knownBase = candidate;
+                    Entry selected = workspace.overlay(candidate, projectAts(accessTransformers, forgeAt));
+                    if (selected == candidate || selected.isComplete()) publishedVersion = selected.version;
+                }
+            }
+            catch (Exception e)
+            {
+                project.getLogger().info("Forge 1.12.2 workspace not available yet: {}", e.getMessage());
+            }
+        }
+        final Entry cachedBase = knownBase;
+        sharedBaseExists = cachedBase != null;
+
+        File baseOutput = recompile.getOutJar();
+        localWorkspaceJar = new File(baseOutput.getParentFile(), baseOutput.getName().replace(".jar", "-with-at.jar"));
+        publishWorkspace = makeTask("publishForgeWorkspace", DefaultTask.class);
+        if (!sharedBaseExists) publishWorkspace.dependsOn(recompile);
+        // Keep SRG files and MCP CSVs ready even when the decompile pipeline is not in the task graph.
+        publishWorkspace.dependsOn(Constants.TASK_GENERATE_SRGS);
+        publishWorkspace.dependsOn(accessTransformers.getBuildDependencies());
+        publishWorkspace.doLast(task ->
+        {
+            try
+            {
+                Entry base = cachedBase != null ? cachedBase : computeBase.call();
+                if (cachedBase == null && !base.isComplete())
+                {
+                    base.publish(baseOutput.toPath(), recompile.getInSources().toPath());
+                    task.getLogger().lifecycle("Published clean Forge 1.12.2 workspace: {}", base.version);
+                }
+                else
+                {
+                    task.getLogger().lifecycle("Forge 1.12.2 base workspace cache hit: {}", base.version);
+                }
+
+                Set<File> rules = projectAts(accessTransformers, forgeAt);
+                Entry selected = workspace.overlay(base, rules);
+                if (selected != base && !selected.isComplete())
+                {
+                    File classes = new File(task.getTemporaryDir(), "classes.jar");
+                    File sources = new File(task.getTemporaryDir(), "sources.jar");
+                    DeobfuscateJar.applyWorkspaceAccess(task.getLogger(), base.classes.toFile(), classes,
+                            rules, bin.getMethodCsv(), bin.getFieldCsv(), deobf.isFailOnAtError());
+                    ApplyAccessTransformersToSourcesTask.rewrite(task, base.sources.toFile(),
+                            base.classes.toFile(), classes, sources);
+                    selected.publish(classes.toPath(), sources.toPath());
+                    task.getLogger().lifecycle("Published Forge 1.12.2 AT overlay: {}", selected.version);
+                }
+                else if (selected != base)
+                {
+                    task.getLogger().lifecycle("Forge 1.12.2 AT overlay cache hit: {}", selected.version);
+                }
+                // During first setup Gradle already built the graph, so compilation uses a produced file.
+                // Keep it outside the immutable repository; refresh switches to the Maven module.
+                if (publishedVersion == null || !localWorkspaceJar.isFile())
+                    WorkspaceJarCache.copyAtomically(selected.classes, localWorkspaceJar.toPath());
+            }
+            catch (IOException e)
+            {
+                throw new UncheckedIOException("Could not prepare the Forge 1.12.2 workspace", e);
+            }
+            catch (Exception e)
+            {
+                throw new GradleException("Could not prepare the Forge 1.12.2 workspace", e);
+            }
+        });
+
+        Task setup = project.getTasks().getByName(UserConstants.TASK_SETUP_DECOMP);
+        List<Object> deps = new ArrayList<>(setup.getDependsOn());
+        deps.remove(recompile);
+        deps.add(publishWorkspace);
+        setup.setDependsOn(deps);
+    }
+
+    private Set<File> projectAts(FileCollection all, File forgeAt) throws IOException
+    {
+        Set<File> files = new LinkedHashSet<>();
+        File builtIn = forgeAt.getCanonicalFile();
+        for (File file : all)
+        {
+            File canonical = file.getCanonicalFile();
+            if (!canonical.equals(builtIn)) files.add(canonical);
+        }
+        return files;
+    }
+
+    @Override
+    protected boolean hasSharedDevelopmentWorkspace()
+    {
+        return sharedBaseExists;
+    }
+
     @Override
     protected void afterDecomp(boolean isDecomp, boolean useLocalCache, String mcConfig)
     {
@@ -195,8 +336,7 @@ public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
             return;
         }
 
-        TaskRecompileMc producer = (TaskRecompileMc) project.getTasks().getByName(UserConstants.TASK_RECOMPILE);
-        String published = project.getGradle().getStartParameter().isRerunTasks() ? null : producer.findPublishedVersion();
+        String published = publishedVersion;
         if (published != null)
         {
             project.getDependencies().add(mcConfig, MavenForgeWorkspace.GROUP + ":" + MavenForgeWorkspace.MODULE + ":" + published);
@@ -213,8 +353,8 @@ public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
         {
             // On the first setup the module does not exist when Gradle builds the task graph.
             project.getDependencies().add(mcConfig,
-                    project.files((Callable<File>) producer::getOutJar).builtBy(producer));
-            project.getTasks().getByName("ideaModule").dependsOn(producer);
+                    project.files(localWorkspaceJar).builtBy(publishWorkspace));
+            project.getTasks().getByName("ideaModule").dependsOn(publishWorkspace);
         }
         else
         {

@@ -2,6 +2,7 @@ package net.minecraftforge.gradle.tasks;
 
 import net.minecraftforge.gradle.delayed.DelayedFile;
 import org.gradle.api.DefaultTask;
+import org.gradle.api.Task;
 import org.gradle.api.tasks.InputFile;
 import org.gradle.api.tasks.InputFiles;
 import org.gradle.api.tasks.OutputFile;
@@ -126,22 +127,22 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
 
     @TaskAction
     public void doTask() throws IOException {
-        File in = getInJar();
-        File transformed = getAtJar();
-        File out = getOutJar();
-        out.getParentFile().mkdirs();
+        rewrite(this, getInJar(), getCleanJar(), getAtJar(), getOutJar());
+    }
 
-        Map<String, ClassInfo> cleanClasses = readAccesses(getCleanJar());
+    public static void rewrite(Task task, File in, File clean, File transformed, File out) throws IOException {
+        out.getParentFile().mkdirs();
+        Map<String, ClassInfo> cleanClasses = readAccesses(clean);
         Map<String, ClassInfo> atClasses = readAccesses(transformed);
         Map<String, ClassChange> changes = diff(cleanClasses, atClasses);
-        getLogger().info("AT sources bytecode diff: {} -> {}, {} class(es) changed",
-                getCleanJar(), transformed, changes.size());
+        task.getLogger().info("AT sources bytecode diff: {} -> {}, {} class(es) changed",
+                clean, transformed, changes.size());
         if (changes.isEmpty()) {
             Files.copy(in.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING);
             return;
         }
 
-        URLClassLoader jdtLoader = createJdtLoader();
+        URLClassLoader jdtLoader = createJdtLoader(task);
         try {
             try (ZipFile zip = new ZipFile(in);
                  ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(out.toPath()))) {
@@ -155,11 +156,14 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
                                 .substring(0, entry.getName().length() - ".java".length())
                                 .replace('/', '.');
                         String source = new String(data, StandardCharsets.UTF_8);
-                        String rewritten = applyChanges(source, className, changes, jdtLoader);
+                        String rewritten = applyChanges(task, source, className, changes, jdtLoader);
                         data = rewritten.getBytes(StandardCharsets.UTF_8);
                     }
 
-                    output.putNextEntry(new ZipEntry(entry));
+                    // Do not carry the old CRC, uncompressed size or compressed size into rewritten entries.
+                    ZipEntry rewritten = new ZipEntry(entry.getName());
+                    rewritten.setTime(entry.getTime());
+                    output.putNextEntry(rewritten);
                     output.write(data);
                     output.closeEntry();
                 }
@@ -174,7 +178,7 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
         }
     }
 
-    private Map<String, ClassInfo> readAccesses(File jar) throws IOException {
+    private static Map<String, ClassInfo> readAccesses(File jar) throws IOException {
         Map<String, ClassInfo> result = new HashMap<>();
         try (ZipFile zip = new ZipFile(jar)) {
             Enumeration<? extends ZipEntry> enumeration = zip.entries();
@@ -194,6 +198,11 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
                     }
 
                     @Override
+                    public void visitInnerClass(String name, String outerName, String innerName, int access) {
+                        if (name.equals(reader.getClassName())) info.access = access;
+                    }
+
+                    @Override
                     public FieldVisitor visitField(int access, String name, String desc,
                                                    String signature, Object value) {
                         info.fields.put(name, new MemberAccess(access, -1));
@@ -203,10 +212,9 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
                     @Override
                     public MethodVisitor visitMethod(int access, String name, String desc,
                                                      String signature, String[] exceptions) {
-                        if ("<clinit>".equals(name))
+                        if ("<clinit>".equals(name) || (access & (Opcodes.ACC_SYNTHETIC | Opcodes.ACC_BRIDGE)) != 0)
                             return null;
-                        Type[] args = Type.getArgumentTypes(desc);
-                        info.methods.put(methodKey(name, args.length), new MemberAccess(access, args.length));
+                        info.methods.put(name + desc, new MemberAccess(access, -1));
                         return null;
                     }
                 }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
@@ -216,7 +224,7 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
         return result;
     }
 
-    private Map<String, ClassChange> diff(Map<String, ClassInfo> clean, Map<String, ClassInfo> at) {
+    private static Map<String, ClassChange> diff(Map<String, ClassInfo> clean, Map<String, ClassInfo> at) {
         Map<String, ClassChange> changes = new HashMap<>();
         for (Map.Entry<String, ClassInfo> entry : clean.entrySet()) {
             ClassInfo after = at.get(entry.getKey());
@@ -245,15 +253,32 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
                             new MemberChange(field.getKey(), -1, newAccess.access, visibility, fin));
             }
 
+            Map<String, Integer> methodCounts = new HashMap<>();
+            Map<String, Integer> simpleCounts = new HashMap<>();
+            for (String method : before.methods.keySet()) {
+                int paren = method.indexOf('(');
+                String name = method.substring(0, paren);
+                Type[] args = Type.getArgumentTypes(method.substring(paren));
+                methodCounts.merge(methodKey(name, args.length), 1, Integer::sum);
+                simpleCounts.merge(methodKey(name, args, true), 1, Integer::sum);
+            }
             for (Map.Entry<String, MemberAccess> method : before.methods.entrySet()) {
                 MemberAccess newAccess = after.methods.get(method.getKey());
                 if (newAccess == null)
                     continue;
                 int delta = method.getValue().access ^ newAccess.access;
-                if ((delta & VISIBILITY_MASK) != 0) {
-                    String name = method.getKey().substring(0, method.getKey().indexOf('('));
-                    change.methods.put(method.getKey(),
-                            new MemberChange(name, newAccess.argCount, newAccess.access, true, false));
+                boolean visibility = (delta & VISIBILITY_MASK) != 0;
+                boolean fin = (delta & Opcodes.ACC_FINAL) != 0;
+                if (visibility || fin) {
+                    int paren = method.getKey().indexOf('(');
+                    String name = method.getKey().substring(0, paren);
+                    Type[] args = Type.getArgumentTypes(method.getKey().substring(paren));
+                    MemberChange member = new MemberChange(name, args.length, newAccess.access, visibility, fin);
+                    change.methods.put(methodKey(name, args, false), member);
+                    String simple = methodKey(name, args, true);
+                    if (simpleCounts.get(simple) == 1) change.methods.put(simple, member);
+                    String arity = methodKey(name, args.length);
+                    if (methodCounts.get(arity) == 1) change.methods.put(arity, member);
                 }
             }
 
@@ -263,7 +288,7 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
         return changes;
     }
 
-    private String applyChanges(String source, String sourceClass, Map<String, ClassChange> changes,
+    private static String applyChanges(Task task, String source, String sourceClass, Map<String, ClassChange> changes,
                                 URLClassLoader jdtLoader) {
         Map<String, Object[]> targets = new HashMap<>();
         for (Map.Entry<String, ClassChange> entry : changes.entrySet()) {
@@ -287,7 +312,7 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
         if (targets.isEmpty())
             return source;
         if (jdtLoader == null) {
-            getLogger().warn("JDT rewriter unavailable, leaving {} unchanged", sourceClass);
+            task.getLogger().warn("JDT rewriter unavailable, leaving {} unchanged", sourceClass);
             return source;
         }
 
@@ -296,15 +321,15 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
             Object result = helper.getMethod("rewrite", String.class, Map.class).invoke(null, source, targets);
             Object diagnostics = helper.getMethod("getLastDiagnostics").invoke(null);
             if (diagnostics instanceof String && !((String) diagnostics).isEmpty())
-                getLogger().warn("{}", diagnostics);
+                task.getLogger().warn("{}", diagnostics);
             return (String) result;
         } catch (Exception e) {
-            getLogger().warn("JDT rewrite failed for {}: {}", sourceClass, e.toString());
+            task.getLogger().warn("JDT rewrite failed for {}: {}", sourceClass, e.toString());
             return source;
         }
     }
 
-    private Map<String, Object[]> toMemberSpec(Map<String, MemberChange> members) {
+    private static Map<String, Object[]> toMemberSpec(Map<String, MemberChange> members) {
         Map<String, Object[]> result = new HashMap<>();
         for (Map.Entry<String, MemberChange> entry : members.entrySet()) {
             MemberChange member = entry.getValue();
@@ -315,10 +340,10 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
         return result;
     }
 
-    private URLClassLoader createJdtLoader() {
+    private static URLClassLoader createJdtLoader(Task task) {
         try {
             Set<URL> sourceUrls = new LinkedHashSet<>();
-            ClassLoader classLoader = getClass().getClassLoader();
+            ClassLoader classLoader = ApplyAccessTransformersToSourcesTask.class.getClassLoader();
             while (classLoader != null) {
                 if (classLoader instanceof URLClassLoader) {
                     for (URL url : ((URLClassLoader) classLoader).getURLs()) {
@@ -329,15 +354,15 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
                 classLoader = classLoader.getParent();
             }
             if (sourceUrls.isEmpty()) {
-                getLogger().warn("Could not locate JDT jars on the buildscript classpath");
+                task.getLogger().warn("Could not locate JDT jars on the buildscript classpath");
                 return null;
             }
 
-            File unsignedDir = unsignedCopies(sourceUrls);
+            File unsignedDir = unsignedCopies(task, sourceUrls);
             List<URL> urls = new ArrayList<>();
             File[] jars = unsignedDir.listFiles((dir, name) -> name.endsWith(".jar"));
             if (jars == null || jars.length == 0) {
-                getLogger().warn("Could not prepare unsigned JDT jars in {}", unsignedDir);
+                task.getLogger().warn("Could not prepare unsigned JDT jars in {}", unsignedDir);
                 return null;
             }
             for (File jar : jars)
@@ -351,12 +376,12 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
             }
             return new URLClassLoader(urls.toArray(new URL[0]), parent);
         } catch (Exception e) {
-            getLogger().warn("Could not create isolated JDT classloader: {}", e.toString());
+            task.getLogger().warn("Could not create isolated JDT classloader: {}", e.toString());
             return null;
         }
     }
 
-    private boolean isJdtUrl(URL url) {
+    private static boolean isJdtUrl(URL url) {
         if (!"file".equals(url.getProtocol()))
             return false;
         try {
@@ -382,7 +407,7 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
         }
     }
 
-    private File unsignedCopies(Set<URL> urls)
+    private static File unsignedCopies(Task task, Set<URL> urls)
             throws IOException, NoSuchAlgorithmException, java.net.URISyntaxException {
         List<File> files = new ArrayList<>();
         StringBuilder keySource = new StringBuilder();
@@ -392,7 +417,7 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
             keySource.append(file.getAbsolutePath()).append(':').append(file.lastModified()).append('\n');
         }
         String key = sha256(keySource.toString());
-        File dir = new File(getProject().getGradle().getGradleUserHomeDir(),
+        File dir = new File(task.getProject().getGradle().getGradleUserHomeDir(),
                 "caches/forgegradle/jdt-unsigned/" + key);
         if (!dir.isDirectory()) {
             if (!dir.mkdirs())
@@ -403,7 +428,7 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
         return dir;
     }
 
-    private void stripSignatures(File source, File target) throws IOException {
+    private static void stripSignatures(File source, File target) throws IOException {
         try (ZipFile zip = new ZipFile(source);
              ZipOutputStream output = new ZipOutputStream(new FileOutputStream(target))) {
             Enumeration<? extends ZipEntry> entries = zip.entries();
@@ -425,7 +450,7 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
         }
     }
 
-    private String sha256(String text) throws NoSuchAlgorithmException {
+    private static String sha256(String text) throws NoSuchAlgorithmException {
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
         StringBuilder result = new StringBuilder();
         for (byte value : digest)
@@ -433,16 +458,27 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
         return result.toString();
     }
 
-    private String methodKey(String name, int argCount) {
+    private static String methodKey(String name, int argCount) {
         return name + "(" + argCount + ")";
+    }
+
+    private static String methodKey(String name, Type[] args, boolean simple) {
+        StringBuilder key = new StringBuilder(name).append('[');
+        for (Type arg : args) {
+            String type = arg.getClassName().replace('$', '.');
+            if (simple) type = type.substring(type.lastIndexOf('.') + 1);
+            key.append(type).append(';');
+        }
+        return key.append(']').toString();
     }
 
     private static byte[] readFully(InputStream stream) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
         int read;
-        while ((read = stream.read(buffer)) != -1)
-            out.write(buffer, 0, read);
+        try (InputStream input = stream) {
+            while ((read = input.read(buffer)) != -1) out.write(buffer, 0, read);
+        }
         return out.toByteArray();
     }
 
