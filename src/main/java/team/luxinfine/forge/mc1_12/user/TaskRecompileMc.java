@@ -33,7 +33,7 @@ import java.util.zip.ZipOutputStream;
 import team.luxinfine.forge.mc1_12.tasks.CreateStartTask;
 import team.luxinfine.forge.mc1_12.util.caching.Cached;
 import team.luxinfine.forge.mc1_12.util.caching.CachedTask;
-import team.luxinfine.forge.mc1_12.util.caching.WorkspaceJarCache;
+import team.luxinfine.forge.mc1_12.util.caching.MavenForgeWorkspace;
 
 import org.gradle.api.AntBuilder;
 import org.gradle.api.file.FileCollection;
@@ -73,12 +73,24 @@ public class TaskRecompileMc extends CachedTask
     @Cached
     @OutputFile
     private Object outJar;
-    private WorkspaceJarCache workspaceCache;
+    private MavenForgeWorkspace workspaceCache;
 
-    public void setWorkspaceCache(WorkspaceJarCache cache)
+    public void setWorkspaceCache(MavenForgeWorkspace cache)
     {
         this.workspaceCache = cache;
         setDoesCache(false);
+        // Maven artifacts live outside this task's local output and may have been removed.
+        getOutputs().upToDateWhen(task -> findPublishedVersion() != null);
+    }
+
+    public String findPublishedVersion()
+    {
+        if (workspaceCache == null || !getInSources().isFile()) return null;
+        JavaCompiler compiler = getJava8Compiler();
+        if (compiler == null) return null;
+        return workspaceCache.findVersion(this, getInSources(), getInResources(),
+                getProject().getConfigurations().getByName(classpath),
+                compiler.getMetadata().getInstallationPath().getAsFile());
     }
 
     @TaskAction
@@ -88,7 +100,7 @@ public class TaskRecompileMc extends CachedTask
         FileCollection compileClasspath = getProject().getConfigurations().getByName(classpath);
         if (workspaceCache != null && compiler != null)
         {
-            workspaceCache.run(this, getInSources(), getInResources(), compileClasspath,
+            workspaceCache.recompile(this, getInSources(), getInResources(), compileClasspath,
                     compiler.getMetadata().getInstallationPath().getAsFile(), getOutJar(),
                     () -> recompile(compiler, compileClasspath));
         }

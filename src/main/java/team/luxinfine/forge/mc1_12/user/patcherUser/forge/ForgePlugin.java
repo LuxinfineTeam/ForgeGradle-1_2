@@ -33,6 +33,10 @@ import java.util.List;
 import java.util.concurrent.Callable;
 
 import org.gradle.api.Action;
+import org.gradle.api.artifacts.Configuration;
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository;
+import org.gradle.api.tasks.SourceSet;
+import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.api.tasks.bundling.Jar;
 
 import com.google.common.base.Strings;
@@ -47,6 +51,7 @@ import team.luxinfine.forge.mc1_12.user.TaskSingleReobf;
 import team.luxinfine.forge.mc1_12.user.UserConstants;
 import team.luxinfine.forge.mc1_12.user.patcherUser.PatcherUserBasePlugin;
 import net.minecraftforge.gradle.GradleConfigurationException;
+import team.luxinfine.forge.mc1_12.util.caching.MavenForgeWorkspace;
 import team.luxinfine.forge.mc1_12.util.caching.WorkspaceJarCache;
 import team.luxinfine.forge.mc1_12.util.json.fgversion.FGVersion;
 import team.luxinfine.forge.mc1_12.util.json.fgversion.FGVersionWrapper;
@@ -151,7 +156,23 @@ public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
                     project.getConfigurations().getByName(CONFIG_MCP_DATA),
                     project.getConfigurations().getByName(CONFIG_MAPPINGS)), deobf.getAts());
             ((ApplyFernFlowerTask) project.getTasks().getByName(UserConstants.TASK_DECOMPILE)).setWorkspaceCache(cache);
-            ((TaskRecompileMc) project.getTasks().getByName(UserConstants.TASK_RECOMPILE)).setWorkspaceCache(cache);
+            MavenArtifactRepository local = project.getRepositories().mavenLocal(repo ->
+            {
+                repo.setName("ForgeGradle112MavenLocal");
+                // forgeSrc is shared with FG 1.7.10; only claim our version range.
+                repo.content(filter -> filter.includeVersionByRegex(
+                        MavenForgeWorkspace.GROUP.replace(".", "[.]"), MavenForgeWorkspace.MODULE,
+                        MavenForgeWorkspace.VERSION_PATTERN));
+            });
+            project.getRepositories().exclusiveContent(filter ->
+            {
+                filter.forRepositories(local);
+                filter.filter(content -> content.includeVersionByRegex(
+                        MavenForgeWorkspace.GROUP.replace(".", "[.]"), MavenForgeWorkspace.MODULE,
+                        MavenForgeWorkspace.VERSION_PATTERN));
+            });
+            MavenForgeWorkspace workspace = new MavenForgeWorkspace(new File(local.getUrl()), getApiVersion(ext), cache);
+            ((TaskRecompileMc) project.getTasks().getByName(UserConstants.TASK_RECOMPILE)).setWorkspaceCache(workspace);
         }
 
         // add manifest things
@@ -174,19 +195,32 @@ public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
             return;
         }
 
-        // A flatDir module cannot resolve during task graph construction on a clean checkout:
-        // the Minecraft jar does not exist until the setup task runs.
-        if (isDecomp)
+        TaskRecompileMc producer = (TaskRecompileMc) project.getTasks().getByName(UserConstants.TASK_RECOMPILE);
+        String published = project.getGradle().getStartParameter().isRerunTasks() ? null : producer.findPublishedVersion();
+        if (published != null)
         {
-            TaskRecompileMc producer = (TaskRecompileMc) project.getTasks().getByName(UserConstants.TASK_RECOMPILE);
+            project.getDependencies().add(mcConfig, MavenForgeWorkspace.GROUP + ":" + MavenForgeWorkspace.MODULE + ":" + published);
+            // Give IDE Gradle import a module dependency in standard classpath configurations,
+            // not just a path added to a source set. Do not expose it in the mod's published metadata.
+            Configuration minecraft = project.getConfigurations().getByName(mcConfig);
+            for (SourceSet set : project.getExtensions().getByType(SourceSetContainer.class))
+            {
+                project.getConfigurations().getByName(set.getCompileClasspathConfigurationName()).extendsFrom(minecraft);
+                project.getConfigurations().getByName(set.getRuntimeClasspathConfigurationName()).extendsFrom(minecraft);
+            }
+        }
+        else if (isDecomp)
+        {
+            // On the first setup the module does not exist when Gradle builds the task graph.
             project.getDependencies().add(mcConfig,
                     project.files((Callable<File>) producer::getOutJar).builtBy(producer));
+            project.getTasks().getByName("ideaModule").dependsOn(producer);
         }
         else
         {
-            DeobfuscateJar producer = (DeobfuscateJar) project.getTasks().getByName(UserConstants.TASK_DEOBF_BIN);
+            DeobfuscateJar binary = (DeobfuscateJar) project.getTasks().getByName(UserConstants.TASK_DEOBF_BIN);
             project.getDependencies().add(mcConfig,
-                    project.files((Callable<File>) producer::getOutJar).builtBy(producer));
+                    project.files((Callable<File>) binary::getOutJar).builtBy(binary));
         }
     }
 

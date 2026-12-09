@@ -73,30 +73,8 @@ public final class WorkspaceJarCache
         Path cached;
         try
         {
-            Hasher key = Hashing.sha256().newHasher();
-            addString(key, "forge-1.12.2-workspace-v1");
-            addString(key, task.getName());
-            addString(key, System.getProperty("os.name"));
-            addString(key, System.getProperty("os.arch"));
-            addString(key, System.getProperty("java.runtime.version"));
-            addJar(key, input);
-            key.putBoolean(resources != null);
-            if (resources != null) addJar(key, resources);
-            addFiles(key, workspaceInputs);
-            for (File at : accessTransformers)
-            {
-                key.putBoolean(true);
-                // The project or dependency holding a transformer isn't part of its identity.
-                key.putBytes(com.google.common.io.Files.asByteSource(at).hash(Hashing.sha256()).asBytes());
-            }
-            key.putBoolean(false);
-            addFiles(key, classpath);
-            // Fingerprint the actual toolchain, not its install path.
-            addFiles(key, java8Inputs(javaHome));
-            Path ownJar = new File(WorkspaceJarCache.class.getProtectionDomain().getCodeSource()
-                    .getLocation().toURI()).toPath();
-            addFile(key, ownJar.toFile());
-            cached = cacheRoot.toPath().resolve(task.getName()).resolve(key.hash() + ".jar");
+            cached = cacheRoot.toPath().resolve(task.getName())
+                    .resolve(fingerprint(task.getName(), input, resources, classpath, javaHome) + ".jar");
         }
         catch (IOException | java.net.URISyntaxException e)
         {
@@ -129,6 +107,35 @@ public final class WorkspaceJarCache
         {
             task.getLogger().warn("Could not save ForgeGradle workspace cache: {}", e.getMessage());
         }
+    }
+
+    String fingerprint(String stage, File input, File resources, Iterable<File> classpath, File javaHome)
+            throws IOException, java.net.URISyntaxException
+    {
+        Hasher key = Hashing.sha256().newHasher();
+        addString(key, "forge-1.12.2-workspace-v1");
+        addString(key, stage);
+        addString(key, System.getProperty("os.name"));
+        addString(key, System.getProperty("os.arch"));
+        addString(key, System.getProperty("java.runtime.version"));
+        addJar(key, input);
+        key.putBoolean(resources != null);
+        if (resources != null) addJar(key, resources);
+        addFiles(key, workspaceInputs);
+        for (File at : accessTransformers)
+        {
+            key.putBoolean(true);
+            // The project or dependency holding a transformer isn't part of its identity.
+            key.putBytes(com.google.common.io.Files.asByteSource(at).hash(Hashing.sha256()).asBytes());
+        }
+        key.putBoolean(false);
+        addFiles(key, classpath);
+        // Fingerprint the actual toolchain, not its install path.
+        addFiles(key, java8Inputs(javaHome));
+        Path ownJar = new File(WorkspaceJarCache.class.getProtectionDomain().getCodeSource()
+                .getLocation().toURI()).toPath();
+        addFile(key, ownJar.toFile());
+        return key.hash().toString();
     }
 
     private static List<File> java8Inputs(File home)
@@ -208,7 +215,7 @@ public final class WorkspaceJarCache
         key.putInt(bytes.length).putBytes(bytes);
     }
 
-    private static boolean validJar(Path jar)
+    static boolean validJar(Path jar)
     {
         if (!Files.isRegularFile(jar)) return false;
         try (ZipFile zip = new ZipFile(jar.toFile()))
@@ -233,18 +240,30 @@ public final class WorkspaceJarCache
         }
     }
 
-    private static void copyAtomically(Path source, Path target) throws IOException
+    static void copyAtomically(Path source, Path target) throws IOException
     {
         Files.createDirectories(target.getParent());
         Path temporary = Files.createTempFile(target.getParent(), ".fg-", ".tmp");
         try
         {
             Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
-            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            moveIntoPlace(temporary, target);
         }
         finally
         {
             Files.deleteIfExists(temporary);
         }
     }
+    static void moveIntoPlace(Path temporary, Path target) throws IOException
+    {
+        try
+        {
+            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        }
+        catch (java.nio.file.AtomicMoveNotSupportedException ignored)
+        {
+            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
 }
