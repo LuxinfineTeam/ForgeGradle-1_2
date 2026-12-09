@@ -7,8 +7,6 @@ import org.gradle.api.Project;
 
 import java.util.function.Supplier;
 
-import static net.minecraftforge.gradle.common.Constants.EXT_NAME_MC;
-
 @SuppressWarnings("serial")
 public abstract class DelayedBase<V> extends Closure<V> implements Supplier<V> {
     protected Project project;
@@ -60,7 +58,7 @@ public abstract class DelayedBase<V> extends Closure<V> implements Supplier<V> {
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static String resolve(String pattern, Project project, IDelayedResolver... resolvers) {
         project.getLogger().debug("Resolving: " + pattern);
-        BaseExtension extension = (BaseExtension) project.getExtensions().getByName(EXT_NAME_MC);
+        BaseExtension extension = project.getExtensions().getByType(BaseExtension.class);
 
         String build = "0";
         if (System.getenv().containsKey("BUILD_NUMBER")) {

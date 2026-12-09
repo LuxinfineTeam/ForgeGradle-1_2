@@ -20,6 +20,8 @@
  */
 package team.luxinfine.forge.mc1_12.common;
 
+import team.luxinfine.forge.MinecraftDsl;
+
 import static team.luxinfine.forge.mc1_12.common.Constants.*;
 
 import java.io.File;
@@ -96,6 +98,8 @@ import team.luxinfine.forge.mc1_12.util.json.version.Version;
 
 public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Project>
 {
+    private K extension;
+
     private static final Logger LOGGER = Logging.getLogger(BasePlugin.class);
 
     public Project       project;
@@ -161,7 +165,7 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
                 t = ((Class) t).getGenericSuperclass();
             }
 
-            project.getExtensions().create(EXT_NAME_MC, (Class<K>) ((ParameterizedType) t).getActualTypeArguments()[0], this);
+            extension = project.getExtensions().create(MinecraftDsl.backendExtensionName(project, EXT_NAME_MC), (Class<K>) ((ParameterizedType) t).getActualTypeArguments()[0], this);
         }
 
         // add buildscript usable tasks
@@ -609,7 +613,7 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
     @SuppressWarnings("unchecked")
     public final K getExtension()
     {
-        return (K) project.getExtensions().getByName(EXT_NAME_MC);
+        return extension;
     }
 
     public DefaultTask makeTask(String name)

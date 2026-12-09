@@ -4,7 +4,6 @@ import com.google.common.base.Strings;
 import groovy.lang.Closure;
 import net.minecraftforge.gradle.ArchiveTaskHelper;
 import net.minecraftforge.gradle.FileUtils;
-import net.minecraftforge.gradle.common.Constants;
 import net.minecraftforge.gradle.delayed.DelayedFile;
 import net.minecraftforge.gradle.user.UserConstants;
 import net.minecraftforge.gradle.user.UserExtension;
@@ -171,14 +170,14 @@ public class ArtifactSpec {
      * sets it to SRG names.
      */
     public void setSrgSrg() {
-        this.srg = new DelayedFile(project, UserConstants.REOBF_SRG, ((UserExtension) project.getExtensions().getByName(Constants.EXT_NAME_MC)).plugin);
+        this.srg = new DelayedFile(project, UserConstants.REOBF_SRG, project.getExtensions().getByType(UserExtension.class).plugin);
     }
 
     /**
      * Sets it to noth names.
      */
     public void setSrgMcp() {
-        this.srg = new DelayedFile(project, UserConstants.REOBF_NOTCH_SRG, ((UserExtension) project.getExtensions().getByName(Constants.EXT_NAME_MC)).plugin);
+        this.srg = new DelayedFile(project, UserConstants.REOBF_NOTCH_SRG, project.getExtensions().getByType(UserExtension.class).plugin);
     }
 
     protected void resolve() {

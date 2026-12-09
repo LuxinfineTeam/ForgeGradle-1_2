@@ -27,10 +27,24 @@ package team.luxinfine.forge.mixin;
 import org.gradle.api.InvalidUserDataException;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
+import team.luxinfine.forge.MinecraftDsl;
 
 public class MixinGradlePlugin implements Plugin<Project> {
     @Override
     public void apply(Project project) {
+        if (MinecraftDsl.isPending(project)) {
+            project.afterEvaluate(ignored -> {
+                if (project.getState().getFailure() == null) {
+                    validateForge(project);
+                }
+            });
+        } else {
+            validateForge(project);
+        }
+        project.getExtensions().create("mixin", MixinExtension.class, project);
+    }
+
+    private static void validateForge(Project project) {
         if (!project.getTasks().getNames().contains("genSrgs")) {
             throw new InvalidUserDataException("Could not find task 'genSrgs' on " + project
                     + ", ensure ForgeGradle is applied.");
@@ -39,6 +53,5 @@ public class MixinGradlePlugin implements Plugin<Project> {
             throw new InvalidUserDataException("Could not find a supported ForgeGradle 'reobf' task or extension on "
                     + project + ".");
         }
-        project.getExtensions().create("mixin", MixinExtension.class, project);
     }
 }

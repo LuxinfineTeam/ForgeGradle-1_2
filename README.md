@@ -52,9 +52,9 @@ buildscript {
     }
 }
 
-//Если 1.7.10 - forge, если 1.12.2 - net.minecraftforge.gradle.forge 
-apply plugin: 'forge'
-//apply plugin: 'net.minecraftforge.gradle.forge'
+// Движок выбирается по полной версии из minecraft.version.
+apply plugin: 'team.luxinfine.forge'
+// Прежние явные ID также работают: forge (1.7.10), net.minecraftforge.gradle.forge (1.12.2).
 
 [compileJava, compileTestJava]*.options*.encoding = 'UTF-8'
 compileJava { options.release = 8 }

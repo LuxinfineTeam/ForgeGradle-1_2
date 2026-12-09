@@ -1,5 +1,7 @@
 package net.minecraftforge.gradle.common;
 
+import team.luxinfine.forge.MinecraftDsl;
+
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.io.ByteStreams;
@@ -43,6 +45,8 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Project>, IDelayedResolver<K> {
+    private K extension;
+
     public Project project;
     @SuppressWarnings("rawtypes")
     public BasePlugin otherPlugin;
@@ -90,7 +94,7 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
         }
 
         // extension objects
-        project.getExtensions().create(Constants.EXT_NAME_MC, getExtensionClass(), this);
+        extension = project.getExtensions().create(MinecraftDsl.backendExtensionName(project, Constants.EXT_NAME_MC), getExtensionClass(), this);
 
         ForgeProjectSupport.addMinecraftRepositories(project, Constants.FORGE_MAVEN, Constants.LIBRARY_URL);
 
@@ -434,7 +438,7 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
         if (otherPlugin != null && canOverlayPlugin())
             return getOverlayExtension();
         else
-            return (K) project.getExtensions().getByName(Constants.EXT_NAME_MC);
+            return extension;
     }
 
     /**

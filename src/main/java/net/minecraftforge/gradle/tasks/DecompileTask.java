@@ -36,7 +36,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
-import static net.minecraftforge.gradle.common.Constants.EXT_NAME_MC;
 
 @UntrackedTask(because = "Decompiles and patches Minecraft sources")
 public class DecompileTask extends CachedTask {
@@ -128,7 +127,7 @@ public class DecompileTask extends CachedTask {
         ZipEntry entry;
         String fileStr;
 
-        BaseExtension exten = (BaseExtension) extensions.getByName(EXT_NAME_MC);
+        BaseExtension exten = extensions.getByType(BaseExtension.class);
         boolean fixInterfaces = !exten.getVersion().equals("1.7.2");
 
         while ((entry = zin.getNextEntry()) != null) {

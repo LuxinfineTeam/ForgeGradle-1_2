@@ -30,7 +30,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
-import static net.minecraftforge.gradle.common.Constants.EXT_NAME_MC;
 import static org.objectweb.asm.Opcodes.*;
 
 @UntrackedTask(because = "Processes and transforms Minecraft jar")
@@ -280,7 +279,7 @@ public class ProcessJarTask extends CachedTask {
             Files.write(jsonTmp.toPath(), JsonFactory.GSON.toJson(struct).getBytes());
         }
 
-        BaseExtension exten = (BaseExtension) extensions.getByName(EXT_NAME_MC);
+        BaseExtension exten = extensions.getByType(BaseExtension.class);
         boolean genParams = !exten.getVersion().equals("1.7.2");
         getLogger().debug("INPUT: " + inJar);
         getLogger().debug("OUTPUT: " + outJar);

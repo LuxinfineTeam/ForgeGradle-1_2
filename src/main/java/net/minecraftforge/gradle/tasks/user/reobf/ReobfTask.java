@@ -5,7 +5,6 @@ import com.google.common.base.Throwables;
 import groovy.lang.Closure;
 import net.minecraftforge.gradle.FileUtils;
 import net.minecraftforge.gradle.GradleVersionUtils;
-import net.minecraftforge.gradle.common.Constants;
 import net.minecraftforge.gradle.delayed.DelayedFile;
 import net.minecraftforge.gradle.delayed.DelayedString;
 import net.minecraftforge.gradle.delayed.DelayedThingy;
@@ -278,7 +277,7 @@ public class ReobfTask extends DefaultTask {
             File srg = scratch.create("reobf-default", ".srg");
             File extraSrg = scratch.create("reobf-extra", ".srg");
 
-            UserExtension ext = (UserExtension) extensions.getByName(Constants.EXT_NAME_MC);
+            UserExtension ext = extensions.getByType(UserExtension.class);
 
             if (ext.isDecomp()) {
                 exc = getExceptor();
@@ -450,11 +449,11 @@ public class ReobfTask extends DefaultTask {
     }
 
     public void setSrgSrg() {
-        this.srg = new DelayedFile(getProject(), UserConstants.REOBF_SRG, ((UserExtension) extensions.getByName(Constants.EXT_NAME_MC)).plugin);
+        this.srg = new DelayedFile(getProject(), UserConstants.REOBF_SRG, extensions.getByType(UserExtension.class).plugin);
     }
 
     public void setSrgMcp() {
-        this.srg = new DelayedFile(getProject(), UserConstants.REOBF_NOTCH_SRG, ((UserExtension) extensions.getByName(Constants.EXT_NAME_MC)).plugin);
+        this.srg = new DelayedFile(getProject(), UserConstants.REOBF_NOTCH_SRG, extensions.getByType(UserExtension.class).plugin);
     }
 
     public File getFieldCsv() {
