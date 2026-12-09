@@ -46,6 +46,7 @@ public class UserBaseExtension extends BaseExtension
     private boolean                 useDepAts        = false;
     private String                  runDir           = "run";
     private boolean                 makeDevJar       = false;
+    private boolean                 excludeScalaLibs = true;
     private List<Object>            clientJvmArgs    = Lists.newArrayList();
     private List<Object>            clientRunArgs    = Lists.newArrayList();
     private List<Object>            serverJvmArgs    = Lists.newArrayList();
@@ -288,6 +289,17 @@ public class UserBaseExtension extends BaseExtension
     public void setMakeDevJar(boolean makeDevJar)
     {
         this.makeDevJar = makeDevJar;
+    }
+
+    /** Whether to omit Forge's bundled Scala/Akka libraries from project dependencies. */
+    public boolean isExcludeScalaLibs()
+    {
+        return excludeScalaLibs;
+    }
+
+    public void setExcludeScalaLibs(boolean excludeScalaLibs)
+    {
+        this.excludeScalaLibs = excludeScalaLibs;
     }
 
     /**

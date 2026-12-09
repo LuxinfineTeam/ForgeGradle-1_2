@@ -486,6 +486,15 @@ public abstract class UserBasePlugin<T extends UserBaseExtension> extends BasePl
         return useLocalCache;
     }
 
+    @Override
+    protected boolean includeMinecraftLibrary(String artifact)
+    {
+        return !getExtension().isExcludeScalaLibs() || !(
+                artifact.startsWith("org.scala-lang:")
+                || artifact.startsWith("org.scala-lang.")
+                || artifact.startsWith("com.typesafe.akka:"));
+    }
+
     /**
      * Creates the api SourceSet and configures the classpaths of all the SourceSets to have MC and the MC deps in them.
      * Also sets the target JDK to java 8

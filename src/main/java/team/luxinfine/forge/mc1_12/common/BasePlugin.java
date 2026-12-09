@@ -806,6 +806,10 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
             {
                 if (lib.natives == null)
                 {
+                    String artifact = lib.getArtifactName();
+                    if (!includeMinecraftLibrary(artifact))
+                        continue;
+
                     String configName = CONFIG_MC_DEPS;
                     if (lib.name.contains("java3d")
                             || lib.name.contains("paulscode")
@@ -818,12 +822,12 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
 
                     try
                     {
-                        handler.add(configName, lib.getArtifactName());
+                        handler.add(configName, artifact);
                     }
                     catch (Exception e)
                     {
                         // Configuration might be locked/resolved, skip silently
-                        LOGGER.debug("Could not add dependency " + lib.getArtifactName() + " to " + configName + ": " + e.getMessage());
+                        LOGGER.debug("Could not add dependency " + artifact + " to " + configName + ": " + e.getMessage());
                     }
                 }
             }
@@ -863,6 +867,12 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
         this.mcVersionJson = version;
 
         return version;
+    }
+
+    /** Select libraries supplied by the version metadata, not by the mod's build. */
+    protected boolean includeMinecraftLibrary(String artifact)
+    {
+        return true;
     }
 
     // DELAYED STUFF ONLY ------------------------------------------------------------------------
