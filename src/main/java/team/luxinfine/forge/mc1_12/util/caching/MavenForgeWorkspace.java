@@ -45,10 +45,10 @@ public final class MavenForgeWorkspace
         this.fingerprints = fingerprints;
     }
 
-    public Entry base(Iterable<File> gameFiles, Iterable<File> classpath, File javaHome)
+    public Entry base(Iterable<File> gameFiles, Iterable<File> classpath)
             throws IOException, URISyntaxException
     {
-        return new Entry(repository, forgeVersion + "-fg" + fingerprints.baseFingerprint(gameFiles, classpath, javaHome));
+        return new Entry(repository, forgeVersion + "-fg" + fingerprints.baseFingerprint(gameFiles, classpath));
     }
 
     public Entry overlay(Entry base, Iterable<File> accessTransformers) throws IOException

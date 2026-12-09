@@ -53,7 +53,6 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.net.MalformedURLException;
-import java.net.URISyntaxException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.nio.charset.StandardCharsets;
@@ -63,9 +62,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -1141,15 +1138,14 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
     private void prepareGeneratedWorkspaceCache() {
         try {
             TreeMap<String, String> inputs = new TreeMap<>();
-            inputs.put("schema", "fg-workspace-cache-v2");
-            String implementationVersion = getClass().getPackage().getImplementationVersion();
-            inputs.put("plugin", implementationVersion == null ? "unversioned" : implementationVersion);
-            inputs.put("plugin-code", hashPluginCode());
+            // Bump when ForgeGradle changes the generated workspace for the same inputs.
+            inputs.put("schema", "fg-workspace-cache-v3");
             inputs.put("minecraft", getMcVersion(getExtension()));
             inputs.put("forge", hasApiVersion() ? getApiVersion(getExtension()) : getMcVersion(getExtension()));
             inputs.put("mappings", getExtension().getMappings());
             inputs.put("mcp-version", getExtension().getMcpVersion());
-            inputs.put("java-runtime", System.getProperty("java.runtime.version", System.getProperty("java.version", "unknown")));
+            inputs.put("os-name", System.getProperty("os.name"));
+            inputs.put("os-arch", System.getProperty("os.arch"));
             inputs.put("exclude-scala-libs", Boolean.toString(getExtension().isExcludeScalaLibs()));
             inputs.put("exclude-twitch-lib", Boolean.toString(getExtension().isExcludeTwitchLib()));
             int srgIndex = 0;
@@ -1199,7 +1195,7 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
             } else if (isSetupDecompWorkspaceRequested()) {
                 project.getLogger().lifecycle("Skipping decompile/recompile; matching immutable Maven artifacts exist.");
             }
-        } catch (IOException | NoSuchAlgorithmException | URISyntaxException e) {
+        } catch (IOException | NoSuchAlgorithmException e) {
             throw new GradleException("Could not compute generated Forge workspace fingerprint", e);
         }
     }
@@ -1255,35 +1251,6 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
             }
         } catch (IOException | NoSuchAlgorithmException e) {
             throw new GradleException("Could not compute access-transformed Forge workspace cache", e);
-        }
-    }
-
-    private String hashPluginCode() throws IOException, NoSuchAlgorithmException, URISyntaxException {
-        File codeSource = new File(getClass().getProtectionDomain().getCodeSource().getLocation().toURI());
-        if (codeSource.isFile()) {
-            // Changes confined to the 1.12.2 engine must not invalidate 1.7.10 workspaces.
-            // Hash the actual entries rather than ZIP timestamps or the compressed container.
-            StringBuilder manifest = new StringBuilder();
-            try (ZipFile zip = new ZipFile(codeSource)) {
-                Iterator<? extends ZipEntry> entries = zip.stream()
-                        .filter(entry -> !entry.isDirectory())
-                        .filter(entry -> !entry.getName().startsWith("team/luxinfine/forge/"))
-                        .filter(entry -> !entry.getName().startsWith("forge112/"))
-                        .filter(entry -> !entry.getName().startsWith("META-INF/forge112/"))
-                        .filter(entry -> !entry.getName().equals("META-INF/gradle-plugins/team.luxinfine.forge.properties"))
-                        .sorted(Comparator.comparing(ZipEntry::getName)).iterator();
-                while (entries.hasNext()) {
-                    ZipEntry entry = entries.next();
-                    try (java.io.InputStream stream = zip.getInputStream(entry)) {
-                        manifest.append(entry.getName()).append('\0').append(sha256(stream)).append('\n');
-                    }
-                }
-            }
-            return sha256(manifest.toString().getBytes(StandardCharsets.UTF_8));
-        }
-        String classResource = "/" + getClass().getName().replace('.', '/') + ".class";
-        try (java.io.InputStream stream = getClass().getResourceAsStream(classResource)) {
-            return stream == null ? "unavailable" : sha256(stream);
         }
     }
 

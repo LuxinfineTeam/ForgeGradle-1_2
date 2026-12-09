@@ -76,20 +76,20 @@ public class ApplyFernFlowerTask extends CachedTask {
     @TaskAction
     public void applyFernFlower() throws IOException
     {
-        JavaToolchainService toolchains = getProject().getExtensions().getByType(JavaToolchainService.class);
-        JavaLauncher launcher = toolchains.launcherFor(spec -> spec.getLanguageVersion().set(JavaLanguageVersion.of(8))).get();
-        File executable = launcher.getExecutablePath().getAsFile();
         if (workspaceCache != null)
         {
             workspaceCache.run(this, getInJar(), null,
-                    getProject().files(classpath, forkedClasspath), launcher.getMetadata().getInstallationPath().getAsFile(),
-                    getOutJar(), () -> decompile(executable));
+                    getProject().files(classpath, forkedClasspath), getOutJar(), this::decompile);
         }
-        else decompile(executable);
+        else decompile();
     }
 
-    private void decompile(File executable) throws IOException
+    private void decompile() throws IOException
     {
+        JavaToolchainService toolchains = getProject().getExtensions().getByType(JavaToolchainService.class);
+        JavaLauncher launcher = toolchains.launcherFor(spec -> spec.getLanguageVersion().set(JavaLanguageVersion.of(8))).get();
+        File executable = launcher.getExecutablePath().getAsFile();
+
         final File in = getInJar();
         final File out = getOutJar();
 

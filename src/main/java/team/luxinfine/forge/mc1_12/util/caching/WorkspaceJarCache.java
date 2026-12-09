@@ -22,6 +22,8 @@ package team.luxinfine.forge.mc1_12.util.caching;
 
 import com.google.common.hash.Hasher;
 import com.google.common.hash.Hashing;
+import com.google.gson.Gson;
+import net.md_5.specialsource.JarRemapper;
 
 import java.io.File;
 import java.io.IOException;
@@ -30,7 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -40,10 +42,17 @@ import java.util.zip.ZipFile;
 
 import org.gradle.api.Task;
 import org.gradle.api.file.FileCollection;
+import org.objectweb.asm.ClassReader;
+import team.luxinfine.forge.mc1_12.tasks.fernflower.FernFlowerInvoker;
 
 /** Shares expensive Forge setup products without sharing mutable files in a mod workspace. */
 public final class WorkspaceJarCache
 {
+    // Bump only the affected schema when ForgeGradle changes outputs for the same inputs.
+    private static final String BASE_SCHEMA = "forge-1.12.2-layered-base-v2";
+    private static final String DECOMPILE_SCHEMA = "forge-1.12.2-workspace-v2";
+    private static final String OVERLAY_SCHEMA = "forge-1.12.2-access-transformers-v1";
+
     private final File cacheRoot;
     private final FileCollection workspaceInputs;
     private final FileCollection accessTransformers;
@@ -61,7 +70,7 @@ public final class WorkspaceJarCache
         void run() throws IOException;
     }
 
-    public void run(Task task, File input, File resources, Iterable<File> classpath, File javaHome,
+    public void run(Task task, File input, File resources, Iterable<File> classpath,
                     File output, Work work) throws IOException
     {
         if (task.getProject().getGradle().getStartParameter().isRerunTasks())
@@ -74,7 +83,7 @@ public final class WorkspaceJarCache
         try
         {
             cached = cacheRoot.toPath().resolve(task.getName())
-                    .resolve(fingerprint(task.getName(), input, resources, classpath, javaHome) + ".jar");
+                    .resolve(fingerprint(task.getName(), input, resources, classpath) + ".jar");
         }
         catch (IOException | java.net.URISyntaxException e)
         {
@@ -109,26 +118,26 @@ public final class WorkspaceJarCache
         }
     }
 
-    String baseFingerprint(Iterable<File> gameFiles, Iterable<File> classpath, File javaHome)
+    String baseFingerprint(Iterable<File> gameFiles, Iterable<File> classpath)
             throws IOException, java.net.URISyntaxException
     {
         Hasher key = Hashing.sha256().newHasher();
-        addString(key, "forge-1.12.2-layered-base-v1");
+        addString(key, BASE_SCHEMA);
         addString(key, System.getProperty("os.name"));
         addString(key, System.getProperty("os.arch"));
-        addString(key, System.getProperty("java.runtime.version"));
         addFiles(key, gameFiles);
         addFiles(key, workspaceInputs);
-        addFiles(key, classpath);
-        addFiles(key, java8Inputs(javaHome));
-        addFile(key, new File(WorkspaceJarCache.class.getProtectionDomain().getCodeSource().getLocation().toURI()));
+        File invoker = codeLocation(FernFlowerInvoker.class);
+        addClasspath(key, classpath, invoker);
+        addClasspath(key, Arrays.asList(codeLocation(JarRemapper.class), codeLocation(ClassReader.class),
+                codeLocation(Gson.class)), invoker);
         return key.hash().toString();
     }
 
     static String overlayFingerprint(Iterable<File> accessTransformers) throws IOException
     {
         Hasher key = Hashing.sha256().newHasher();
-        addString(key, "forge-1.12.2-access-transformers-v1");
+        addString(key, OVERLAY_SCHEMA);
         boolean any = false;
         for (File file : accessTransformers)
         {
@@ -139,15 +148,14 @@ public final class WorkspaceJarCache
         return any ? key.hash().toString() : null;
     }
 
-    String fingerprint(String stage, File input, File resources, Iterable<File> classpath, File javaHome)
+    String fingerprint(String stage, File input, File resources, Iterable<File> classpath)
             throws IOException, java.net.URISyntaxException
     {
         Hasher key = Hashing.sha256().newHasher();
-        addString(key, "forge-1.12.2-workspace-v1");
+        addString(key, DECOMPILE_SCHEMA);
         addString(key, stage);
         addString(key, System.getProperty("os.name"));
         addString(key, System.getProperty("os.arch"));
-        addString(key, System.getProperty("java.runtime.version"));
         addJar(key, input);
         key.putBoolean(resources != null);
         if (resources != null) addJar(key, resources);
@@ -159,27 +167,27 @@ public final class WorkspaceJarCache
             key.putBytes(com.google.common.io.Files.asByteSource(at).hash(Hashing.sha256()).asBytes());
         }
         key.putBoolean(false);
-        addFiles(key, classpath);
-        // Fingerprint the actual toolchain, not its install path.
-        addFiles(key, java8Inputs(javaHome));
-        Path ownJar = new File(WorkspaceJarCache.class.getProtectionDomain().getCodeSource()
-                .getLocation().toURI()).toPath();
-        addFile(key, ownJar.toFile());
+        addClasspath(key, classpath, codeLocation(FernFlowerInvoker.class));
         return key.hash().toString();
     }
 
-    private static List<File> java8Inputs(File home)
+    private static File codeLocation(Class<?> type) throws java.net.URISyntaxException
     {
-        File rt = new File(home, "jre/lib/rt.jar");
-        if (!rt.isFile()) rt = new File(home, "lib/rt.jar");
-        List<File> files = new ArrayList<>();
-        files.add(rt);
-        for (String file : new String[] {"release", "lib/tools.jar"})
+        return new File(type.getProtectionDomain().getCodeSource().getLocation().toURI());
+    }
+
+    // The forked classpath includes ForgeGradle itself for FernFlowerInvoker.
+    // Keep it on the runtime classpath, but never fingerprint its name or contents.
+    static void addClasspath(Hasher key, Iterable<File> files, File ownCode) throws IOException
+    {
+        File own = ownCode.getCanonicalFile();
+        for (File file : files)
         {
-            File candidate = new File(home, file);
-            if (candidate.isFile()) files.add(candidate);
+            if (own.equals(file.getCanonicalFile()) || Files.isSameFile(own.toPath(), file.toPath())) continue;
+            key.putBoolean(true);
+            addFile(key, file);
         }
-        return files;
+        key.putBoolean(false);
     }
 
     private static void addFiles(Hasher key, Iterable<File> files) throws IOException
@@ -235,8 +243,8 @@ public final class WorkspaceJarCache
                 }
                 key.putBytes(content.hash().asBytes());
             }
-            key.putBoolean(false);
         }
+        key.putBoolean(false);
     }
 
     private static void addString(Hasher key, String value)

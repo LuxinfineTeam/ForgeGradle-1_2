@@ -222,12 +222,10 @@ public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
                 delayedFile(Constants.JAR_SERVER_FRESH).call());
         Callable<Entry> computeBase = () ->
         {
-            File javaHome = recompile.javaHomeForWorkspace();
-            if (javaHome == null) throw new GradleException("The Forge 1.12.2 workspace requires a Java 8 compiler.");
             List<File> gameFiles = new ArrayList<>(vanilla);
             if (recompile.getInResources() != null) gameFiles.add(recompile.getInResources());
             return workspace.base(gameFiles, project.files(project.getConfigurations().getByName(recompile.getClasspath()),
-                    decompiler.getClasspath(), decompiler.getForkedClasspath()), javaHome);
+                    decompiler.getClasspath(), decompiler.getForkedClasspath()));
         };
 
         // Don't resolve Minecraft's dependencies before userdev's version JSON has supplied them.

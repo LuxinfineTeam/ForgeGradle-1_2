@@ -79,12 +79,6 @@ public class TaskRecompileMc extends CachedTask
         recompile(getJava8Compiler(), getProject().getConfigurations().getByName(classpath));
     }
 
-    public File javaHomeForWorkspace()
-    {
-        JavaCompiler compiler = getJava8Compiler();
-        return compiler == null ? null : compiler.getMetadata().getInstallationPath().getAsFile();
-    }
-
     private void recompile(JavaCompiler compiler, FileCollection compileClasspath) throws IOException
     {
         File inJar = getInSources();

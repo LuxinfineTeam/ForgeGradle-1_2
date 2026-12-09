@@ -1,5 +1,9 @@
 package team.luxinfine.forge.mc1_12.util.caching;
 
+import com.google.common.hash.Hasher;
+import com.google.common.hash.Hashing;
+import org.gradle.api.Project;
+import org.gradle.testfixtures.ProjectBuilder;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -8,11 +12,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class MavenForgeWorkspaceTest
@@ -65,6 +73,79 @@ public class MavenForgeWorkspaceTest
         Files.delete(alias);
         assertArrayEquals(original, Files.readAllBytes(first));
         assertTrue(Files.exists(second));
+    }
+
+    @Test
+    public void changingThePluginFileDoesNotChangeTheClasspathFingerprint() throws Exception
+    {
+        Path original = jar("ForgeGradle-original.jar", "FernFlowerInvoker.class");
+        Path update = jar("ForgeGradle-update.jar", "DifferentImplementation.class");
+        Path dependency = jar("fernflower.jar", "Decompiler.class");
+
+        assertEquals(classpathKey(original, dependency), classpathKey(update, dependency));
+
+        String before = classpathKey(update, dependency);
+        Files.write(dependency, new byte[] {1});
+        assertNotEquals(before, classpathKey(update, dependency));
+    }
+
+    @Test
+    public void overlayFingerprintUsesRuleContentsInOrderAndNotTheirFilenames() throws Exception
+    {
+        Path first = Files.write(folder.newFile("first.cfg").toPath(), "public+f Example field".getBytes(StandardCharsets.UTF_8));
+        Path second = Files.write(folder.newFile("second.cfg").toPath(), "public-f Example field".getBytes(StandardCharsets.UTF_8));
+        Path renamed = Files.copy(first, folder.getRoot().toPath().resolve("renamed.cfg"));
+        assertNull(WorkspaceJarCache.overlayFingerprint(Collections.emptyList()));
+        String forward = WorkspaceJarCache.overlayFingerprint(Arrays.asList(first.toFile(), second.toFile()));
+        assertEquals(forward, WorkspaceJarCache.overlayFingerprint(Arrays.asList(renamed.toFile(), second.toFile())));
+        assertNotEquals(forward, WorkspaceJarCache.overlayFingerprint(Arrays.asList(second.toFile(), first.toFile())));
+    }
+
+    @Test
+    public void baseAndDecompileFingerprintsDistinguishPlatformsButNotGradleJava() throws Exception
+    {
+        Project project = ProjectBuilder.builder().withProjectDir(folder.newFolder("project")).build();
+        WorkspaceJarCache cache = new WorkspaceJarCache(folder.newFolder("cache"), project.files(), project.files());
+        Path game = jar("game.jar", "Minecraft.class");
+
+        String java = System.getProperty("java.runtime.version");
+        String os = System.getProperty("os.name");
+        String arch = System.getProperty("os.arch");
+        try {
+            String[] original = workspaceKeys(cache, game);
+            System.setProperty("java.runtime.version", java + "-different");
+            assertArrayEquals(original, workspaceKeys(cache, game));
+
+            System.setProperty("os.name", os + "-different");
+            String[] differentOs = workspaceKeys(cache, game);
+            assertNotEquals(original[0], differentOs[0]);
+            assertNotEquals(original[1], differentOs[1]);
+
+            System.setProperty("os.name", os);
+            System.setProperty("os.arch", arch + "-different");
+            String[] differentArch = workspaceKeys(cache, game);
+            assertNotEquals(original[0], differentArch[0]);
+            assertNotEquals(original[1], differentArch[1]);
+        } finally {
+            System.setProperty("java.runtime.version", java);
+            System.setProperty("os.name", os);
+            System.setProperty("os.arch", arch);
+        }
+    }
+
+    private static String[] workspaceKeys(WorkspaceJarCache cache, Path game) throws Exception
+    {
+        return new String[] {
+                cache.baseFingerprint(Collections.singletonList(game.toFile()), Collections.emptyList()),
+                cache.fingerprint("decompileMc", game.toFile(), null, Collections.emptyList())
+        };
+    }
+
+    private static String classpathKey(Path plugin, Path dependency) throws Exception
+    {
+        Hasher key = Hashing.sha256().newHasher();
+        WorkspaceJarCache.addClasspath(key, Arrays.asList(plugin.toFile(), dependency.toFile()), plugin.toFile());
+        return key.hash().toString();
     }
 
     private Path jar(String file, String entry) throws Exception
