@@ -1,6 +1,5 @@
 package net.minecraftforge.gradle.tasks.user;
 
-import com.google.common.io.ByteArrayDataInput;
 import com.google.common.io.ByteStreams;
 import com.nothome.delta.GDiffPatcher;
 import lzma.sdk.lzma.Decoder;
@@ -80,7 +79,7 @@ public class ApplyBinPatchesTask extends DefaultTask {
 
                     if (patch != null) {
                         log("\t%s (%s) (input size %d)", patch.targetClassName, patch.sourceClassName, data.length);
-                        int inputChecksum = adlerHash(data);
+                        int inputChecksum = BinaryPatchData.checksum(data);
                         if (patch.inputChecksum != inputChecksum) {
                             throw new RuntimeException(String.format("There is a binary discrepency between the expected input class %s (%s) and the actual class. Checksum on disk is %x, in patch %x. Things are probably about to go very wrong. Did you put something into the jar file?", patch.targetClassName, patch.sourceClassName, inputChecksum, patch.inputChecksum));
                         }
@@ -130,12 +129,6 @@ public class ApplyBinPatchesTask extends DefaultTask {
         }
     }
 
-    private int adlerHash(byte[] input) {
-        Adler32 hasher = new Adler32();
-        hasher.update(input);
-        return (int) hasher.getValue();
-    }
-
     public void setup() {
         Pattern matcher = Pattern.compile("binpatch/merged/.*.binpatch");
 
@@ -173,21 +166,7 @@ public class ApplyBinPatchesTask extends DefaultTask {
 
     private ClassPatch readPatch(JarEntry patchEntry, JarInputStream jis) throws IOException {
         log("\t%s", patchEntry.getName());
-        ByteArrayDataInput input = ByteStreams.newDataInput(ByteStreams.toByteArray(jis));
-
-        String name = input.readUTF();
-        String sourceClassName = input.readUTF();
-        String targetClassName = input.readUTF();
-        boolean exists = input.readBoolean();
-        int inputChecksum = 0;
-        if (exists) {
-            inputChecksum = input.readInt();
-        }
-        int patchLength = input.readInt();
-        byte[] patchBytes = new byte[patchLength];
-        input.readFully(patchBytes);
-
-        return new ClassPatch(name, sourceClassName, targetClassName, exists, inputChecksum, patchBytes);
+        return BinaryPatchData.read(jis, ClassPatch::new);
     }
 
     private void log(String format, Object... args) {

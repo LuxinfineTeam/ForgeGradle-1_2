@@ -21,11 +21,10 @@
 package team.luxinfine.forge.mc1_12.tasks;
 
 import groovy.lang.Closure;
+import net.minecraftforge.gradle.tasks.abstractutil.EtagDownload;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
 import java.net.URL;
 
@@ -38,8 +37,6 @@ import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.TaskAction;
 
 import com.google.common.base.Charsets;
-import com.google.common.base.Strings;
-import com.google.common.io.ByteStreams;
 import com.google.common.io.Files;
 import org.gradle.api.tasks.UntrackedTask;
 
@@ -79,49 +76,22 @@ public class EtagDownloadTask extends DefaultTask
             etag = "";
         }
 
-        try
-        {
-            HttpURLConnection con = (HttpURLConnection) url.openConnection();
-            con.setInstanceFollowRedirects(true);
-            con.setRequestProperty("User-Agent", Constants.USER_AGENT);
-            con.setRequestProperty("If-None-Match", etag);
-
-            con.connect();
-
-            switch (con.getResponseCode())
-                {
-                    case 404: // file not found.... duh...
-                        error("" + url + "  404'ed!");
-                        break;
-                    case 304: // content is the same.
-                        this.setDidWork(false);
-                        break;
-                    case 200: // worked
-
-                        // write file
-                        try (InputStream stream = con.getInputStream())
-                        {
-                            Files.write(ByteStreams.toByteArray(stream), outFile);
-                        }
-
-                        // write etag
-                        etag = con.getHeaderField("ETag");
-                        if (!Strings.isNullOrEmpty(etag))
-                        {
-                            Files.write(etag, etagFile, Charsets.UTF_8);
-                        }
-
-                        break;
-                    default: // another code?? uh.. 
-                        error("Unexpected reponse " + con.getResponseCode() + " from " + url);
-                        break;
-                }
-
-            con.disconnect();
-        }
-        catch (Throwable e)
-        {
-            // just in case people dont have internet at the moment.
+        try {
+            int status = EtagDownload.fetch(url, outFile, etag, Constants.USER_AGENT);
+            switch (status) {
+                case 404:
+                    error(url + "  404'ed!");
+                    break;
+                case 304:
+                    setDidWork(false);
+                    break;
+                case 200:
+                    break;
+                default:
+                    error("Unexpected reponse " + status + " from " + url);
+                    break;
+            }
+        } catch (Throwable e) {
             error(e.getLocalizedMessage());
         }
     }

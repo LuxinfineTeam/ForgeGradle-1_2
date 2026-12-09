@@ -1,7 +1,5 @@
 package net.minecraftforge.gradle.tasks.abstractutil;
 
-import com.google.common.base.Strings;
-import com.google.common.io.ByteStreams;
 import groovy.lang.Closure;
 import net.minecraftforge.gradle.FileUtils;
 import net.minecraftforge.gradle.common.Constants;
@@ -10,10 +8,7 @@ import org.gradle.api.tasks.*;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.*;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 
 @UntrackedTask(because = "Downloads files from external URLs")
 public class EtagDownloadTask extends DefaultTask {
@@ -38,42 +33,21 @@ public class EtagDownloadTask extends DefaultTask {
         }
 
         try {
-            HttpURLConnection con = (HttpURLConnection) uri.toURL().openConnection();
-            con.setInstanceFollowRedirects(true);
-            con.setRequestProperty("User-Agent", Constants.USER_AGENT);
-            con.setRequestProperty("If-None-Match", etag);
-
-            con.connect();
-
-            switch (con.getResponseCode()) {
-                case 404: // file not found.... duh...
+            int status = EtagDownload.fetch(uri.toURL(), outFile, etag, Constants.USER_AGENT);
+            switch (status) {
+                case 404:
                     error(uri + "  404'ed!");
                     break;
-                case 304: // content is the same.
-                    this.setDidWork(false);
+                case 304:
+                    setDidWork(false);
                     break;
-                case 200: // worked
-
-                    // write file
-                    InputStream stream = con.getInputStream();
-                    Files.write(outFile.toPath(), ByteStreams.toByteArray(stream));
-                    stream.close();
-
-                    // write etag
-                    etag = con.getHeaderField("ETag");
-                    if (!Strings.isNullOrEmpty(etag)) {
-                        Files.write(etagFile.toPath(), etag.getBytes(StandardCharsets.UTF_8));
-                    }
-
+                case 200:
                     break;
-                default: // another code?? uh..
-                    error("Unexpected reponse " + con.getResponseCode() + " from " + uri);
+                default:
+                    error("Unexpected reponse " + status + " from " + uri);
                     break;
             }
-
-            con.disconnect();
         } catch (Throwable e) {
-            // just in case people dont have internet at the moment.
             error(e.getLocalizedMessage());
         }
     }
