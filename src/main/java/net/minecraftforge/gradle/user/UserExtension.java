@@ -20,6 +20,7 @@ public class UserExtension extends BaseExtension {
     private List<String> serverRunArgs = new ArrayList<>();
     private boolean excludeScalaLibs = true;
     private boolean excludeTwitchLib = true;
+    private boolean makeDevJar = false;
 
     public UserExtension(UserBasePlugin<? extends UserExtension> plugin) {
         super(plugin);
@@ -111,4 +112,13 @@ public class UserExtension extends BaseExtension {
     public void setExcludeTwitchLib(boolean excludeTwitchLib) {
         this.excludeTwitchLib = excludeTwitchLib;
     }
+    /** Whether assemble should also package the compiled MCP-named mod classes. */
+    public boolean isMakeDevJar() {
+        return makeDevJar;
+    }
+
+    public void setMakeDevJar(boolean makeDevJar) {
+        this.makeDevJar = makeDevJar;
+    }
+
 }

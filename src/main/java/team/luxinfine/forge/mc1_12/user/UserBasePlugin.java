@@ -161,6 +161,7 @@ public abstract class UserBasePlugin<T extends UserBaseExtension> extends BasePl
         project.getExtensions().add(EXT_REOBF, reobf);
 
         configureCompilation();
+        ForgeProjectSupport.configureDevJar(project, () -> getExtension().isMakeDevJar());
 
         // Quality of life stuff for the users
         createSourceCopyTasks();
@@ -216,21 +217,10 @@ public abstract class UserBasePlugin<T extends UserBaseExtension> extends BasePl
         // add access transformers to deobf tasks
         addAtsToDeobf();
 
-        if (ext.getMakeObfSourceJar())
-        {
-            project.getTasks().getByName("assemble").dependsOn(TASK_SRC_JAR);
-        }
-
         // add task depends for reobf
         if (project.getPlugins().hasPlugin("maven"))
         {
             project.getTasks().getByName("uploadArchives").dependsOn(TASK_REOBF);
-
-            if (ext.getMakeObfSourceJar())
-            {
-                project.getTasks().getByName("uploadArchives").dependsOn(TASK_SRC_JAR);
-                project.getArtifacts().add("archives", project.getTasks().getByName(TASK_SRC_JAR));
-            }
         }
 
         // add GradleStart dep

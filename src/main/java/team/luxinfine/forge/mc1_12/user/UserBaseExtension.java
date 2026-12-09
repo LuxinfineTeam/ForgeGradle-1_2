@@ -45,7 +45,7 @@ public class UserBaseExtension extends BaseExtension
     private ArrayList<Object>       atSources        = new ArrayList<Object>();
     private boolean                 useDepAts        = false;
     private String                  runDir           = "run";
-    private boolean                 makeObfSourceJar = true;
+    private boolean                 makeDevJar       = false;
     private List<Object>            clientJvmArgs    = Lists.newArrayList();
     private List<Object>            clientRunArgs    = Lists.newArrayList();
     private List<Object>            serverJvmArgs    = Lists.newArrayList();
@@ -279,22 +279,15 @@ public class UserBaseExtension extends BaseExtension
         return this.runDir;
     }
 
-    /**
-     * @return {@code true} if a srg-named sources jar will be created
-     */
-    public boolean getMakeObfSourceJar()
+    /** Whether assemble should also package the compiled MCP-named mod classes. */
+    public boolean isMakeDevJar()
     {
-        return makeObfSourceJar;
+        return makeDevJar;
     }
 
-    /**
-     * Set if a srg-named sources jar should be created
-     *
-     * @param makeObfSourceJar if a srg-named sources jar should be created
-     */
-    public void setMakeObfSourceJar(boolean makeObfSourceJar)
+    public void setMakeDevJar(boolean makeDevJar)
     {
-        this.makeObfSourceJar = makeObfSourceJar;
+        this.makeDevJar = makeDevJar;
     }
 
     /**

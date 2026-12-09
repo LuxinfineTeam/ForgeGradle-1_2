@@ -5,12 +5,15 @@ import org.gradle.api.Task;
 import org.gradle.api.artifacts.repositories.FlatDirectoryArtifactRepository;
 import org.gradle.api.artifacts.repositories.MavenArtifactRepository;
 import org.gradle.api.tasks.JavaExec;
+import org.gradle.api.tasks.SourceSet;
+import org.gradle.api.tasks.bundling.Zip;
 import org.gradle.jvm.toolchain.JavaLanguageVersion;
 import org.gradle.jvm.toolchain.JavaToolchainService;
 import org.gradle.testfixtures.ProjectBuilder;
 
 import java.io.File;
 import java.util.Collections;
+import java.util.function.BooleanSupplier;
 
 /** Shared Gradle integration; backend-specific task registration stays in each engine. */
 public final class ForgeProjectSupport {
@@ -67,6 +70,31 @@ public final class ForgeProjectSupport {
 
     public static void applyExternalPlugin(Project project, String id) {
         project.apply(Collections.singletonMap("plugin", id));
+    }
+
+    public static void configureDevJar(Project project, BooleanSupplier makeDevJar) {
+        SourceSet main = JavaExtensionHelper.getSourceSet(project).getByName(SourceSet.MAIN_SOURCE_SET_NAME);
+        // Package the original class outputs, not the JAR that reobf rewrites.
+        // Zip with a .jar extension avoids even an implicit manifest.
+        Zip devJar = createTask(project, "devJar", Zip.class);
+        devJar.setGroup("build");
+        devJar.setDescription("Packages the compiled mod classes with development (MCP) names.");
+        devJar.setIncludeEmptyDirs(false);
+        devJar.from(main.getOutput().getClassesDirs());
+        devJar.include("**/*.class");
+        ArchiveTaskHelper.setClassifier(devJar, "dev");
+        ArchiveTaskHelper.setExtension(devJar, "jar");
+
+        project.afterEvaluate(ignored -> {
+            Zip jar = (Zip) project.getTasks().getByName("jar");
+            ArchiveTaskHelper.setBaseName(devJar, ArchiveTaskHelper.getBaseName(jar));
+            ArchiveTaskHelper.setVersion(devJar, ArchiveTaskHelper.getVersion(jar));
+            ArchiveTaskHelper.setAppendix(devJar, ArchiveTaskHelper.getAppendix(jar));
+            ArchiveTaskHelper.setDestinationDir(devJar, ArchiveTaskHelper.getDestinationDir(jar));
+            if (makeDevJar.getAsBoolean()) {
+                project.getTasks().getByName("assemble").dependsOn(devJar);
+            }
+        });
     }
 
     public static void configureGameRun(Project project, JavaExec exec, String mainClass, boolean server) {

@@ -69,6 +69,9 @@ minecraft {
     version = "1.7.10-10.13.4.1614-1.7.10"
     //version = "1.12.2-14.23.5.2847"
     replace '@VERSION@', version
+
+    // Опциональный *-dev.jar для libs другого мода: только .class с MCP-именами
+    //makeDevJar = true
     
     // Можно задать аргументы запуска, опционально
     clientJvmArgs = [

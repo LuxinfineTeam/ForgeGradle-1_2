@@ -6,6 +6,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.gson.JsonIOException;
 import com.google.gson.JsonSyntaxException;
 import groovy.lang.Closure;
+import net.minecraftforge.gradle.ForgeProjectSupport;
 import net.minecraftforge.gradle.*;
 import net.minecraftforge.gradle.common.BasePlugin;
 import net.minecraftforge.gradle.common.Constants;
@@ -117,6 +118,7 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
 
         configureDeps();
         configureCompilation();
+        ForgeProjectSupport.configureDevJar(project, () -> getExtension().isMakeDevJar());
         configureIntellij();
 
         // create basic tasks.
