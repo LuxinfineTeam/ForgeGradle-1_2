@@ -188,7 +188,12 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
         // set other useful configs
         project.getConfigurations().maybeCreate(CONFIG_MC_DEPS);
         project.getConfigurations().maybeCreate(CONFIG_MC_DEPS_CLIENT);
-        project.getConfigurations().maybeCreate(CONFIG_NATIVES);
+        Configuration natives = project.getConfigurations().maybeCreate(CONFIG_NATIVES);
+        // text2speech pulls in Java libraries that must stay on the game classpath,
+        // but do not belong in the extracted natives directory.
+        natives.exclude(ImmutableMap.of("group", "com.google.guava", "module", "guava"));
+        natives.exclude(ImmutableMap.of("group", "org.apache.logging.log4j", "module", "log4j-api"));
+        natives.exclude(ImmutableMap.of("group", "org.apache.logging.log4j", "module", "log4j-core"));
         project.getConfigurations().maybeCreate(CONFIG_FFI_DEPS);
 
         addFernFlowerInvokerDeps();
