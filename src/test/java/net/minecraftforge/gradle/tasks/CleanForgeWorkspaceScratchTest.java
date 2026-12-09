@@ -67,6 +67,10 @@ public class CleanForgeWorkspaceScratchTest {
         Path log = Files.createFile(jarWork.resolve("exceptor.log"));
         Path extracted = Files.createDirectories(tmp.resolve("makeStart/extracted"));
         Files.createFile(extracted.resolve("GradleStart.java"));
+        Path jarManifest = Files.createFile(Files.createDirectory(tmp.resolve("jar")).resolve("MANIFEST.MF"));
+        Path jar25 = Files.createDirectory(tmp.resolve("jarJava25"));
+        Path jar25Manifest = Files.createFile(jar25.resolve("MANIFEST.MF"));
+        Path unrelated = Files.createFile(jar25.resolve("keep"));
         Path incremental = Files.createFile(Files.createDirectory(tmp.resolve("recompMinecraft"))
                 .resolve("previous-compilation-data.bin"));
 
@@ -76,6 +80,9 @@ public class CleanForgeWorkspaceScratchTest {
         assertFalse(Files.exists(json));
         assertFalse(Files.exists(extracted));
         assertTrue(Files.exists(log));
+        assertFalse(Files.exists(jarManifest.getParent()));
+        assertFalse(Files.exists(jar25Manifest));
+        assertTrue(Files.exists(unrelated));
         assertTrue(Files.exists(incremental));
     }
 

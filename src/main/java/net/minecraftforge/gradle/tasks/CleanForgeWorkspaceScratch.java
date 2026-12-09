@@ -101,6 +101,20 @@ public class CleanForgeWorkspaceScratch extends DefaultTask {
             TemporaryFiles.pruneEmptyDirectory(dir.toFile());
         }
 
+        // Gradle stages these manifests while writing the JAR. The archive's
+        // META-INF/MANIFEST.MF is independent and is not touched here.
+        for (String task : new String[] {"jar", "jarJava25", "repackMinecraft", "devJar"}) {
+            Path dir = tmp.resolve(task);
+            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+                continue;
+            }
+            Path manifest = dir.resolve("MANIFEST.MF");
+            if (Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)) {
+                Files.delete(manifest);
+            }
+            TemporaryFiles.pruneEmptyDirectory(dir.toFile());
+        }
+
         Path makeStart = tmp.resolve("makeStart");
         if (Files.isDirectory(makeStart, LinkOption.NOFOLLOW_LINKS)) {
             Path extracted = makeStart.resolve("extracted");

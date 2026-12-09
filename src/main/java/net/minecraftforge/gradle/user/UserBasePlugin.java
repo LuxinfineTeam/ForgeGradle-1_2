@@ -1049,7 +1049,8 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
 
     private void configureWorkspaceScratchCleanup(CleanForgeWorkspaceScratch cleanup) {
         Set<String> workspaceTasks = new HashSet<>(Arrays.asList("setupCIWorkspace", "setupDevWorkspace",
-                "setupDecompWorkspace", "deobfBinJar", "deobfuscateJar", "processSources", "makeStart"));
+                "setupDecompWorkspace", "deobfBinJar", "deobfuscateJar", "processSources", "makeStart",
+                "jar", "jarJava25", "repackMinecraft", "devJar"));
         project.getTasks().matching(task -> workspaceTasks.contains(task.getName())).configureEach(task -> {
             task.finalizedBy(cleanup);
             cleanup.mustRunAfter(task);

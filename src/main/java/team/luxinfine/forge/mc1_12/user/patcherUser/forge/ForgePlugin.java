@@ -375,6 +375,7 @@ public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
         {
             Files.deleteIfExists(path);
             Files.deleteIfExists(path.resolveSibling(path.getFileName() + ".md5"));
+            TemporaryFiles.pruneEmptyDirectory(cache.toFile());
         }
     }
 
