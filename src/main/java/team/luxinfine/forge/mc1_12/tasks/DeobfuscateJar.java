@@ -120,7 +120,8 @@ public class DeobfuscateJar extends CachedTask
     public void doTask() throws IOException
     {
         // make stuff into files.
-        File tempObfJar = new File(getTemporaryDir(), "deobfed.jar"); // courtesy of gradle temp dir.
+        File temporaryDir = getTemporaryDir();
+        File tempObfJar = new File(temporaryDir, "deobfed.jar");
         File out = getOutJar();
 
         // make the ATs list.. its a Set to avoid duplication.
@@ -147,6 +148,7 @@ public class DeobfuscateJar extends CachedTask
         finally
         {
             java.nio.file.Files.deleteIfExists(tempObfJar.toPath());
+            java.nio.file.Files.deleteIfExists(new File(temporaryDir, "transformed.json").toPath());
         }
     }
 

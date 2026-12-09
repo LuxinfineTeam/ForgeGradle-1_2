@@ -20,6 +20,7 @@
  */
 package team.luxinfine.forge.mc1_12.tasks;
 
+import net.minecraftforge.gradle.TemporaryFiles;
 import groovy.lang.Closure;
 
 import java.io.File;
@@ -84,9 +85,24 @@ public class CreateStartTask extends CachedTask
             replacements.put(entry.getKey(), resolveString(entry.getValue()));
         }
 
-        // set the output of the files
-        File resourceDir = compile ? new File(getTemporaryDir(), "extracted") : getStartOut();
+        File temporaryDir = compile ? getTemporaryDir() : null;
+        File resourceDir = compile ? new File(temporaryDir, "extracted") : getStartOut();
+        try
+        {
+            generateStart(resourceDir);
+        }
+        finally
+        {
+            if (compile)
+            {
+                getProject().delete(resourceDir);
+                TemporaryFiles.pruneEmptyDirectory(temporaryDir);
+            }
+        }
+    }
 
+    private void generateStart(File resourceDir) throws IOException
+    {
         // replace and extract
         for (Entry<String, String> resEntry : resources.entrySet())
         {

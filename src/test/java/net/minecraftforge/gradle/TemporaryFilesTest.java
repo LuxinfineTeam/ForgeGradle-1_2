@@ -9,6 +9,7 @@ import java.io.IOException;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class TemporaryFilesTest {
@@ -34,5 +35,23 @@ public class TemporaryFilesTest {
             assertTrue(scratch.create("reobf-default", ".srg").isFile());
         }
         assertArrayEquals(new String[]{"unrelated.srg"}, dir.list());
+    }
+
+    @Test
+    public void prunesOnlyOptedInEmptyDirectories() throws IOException {
+        File dir = temporary.newFolder();
+        try (TemporaryFiles scratch = new TemporaryFiles(dir, true)) {
+            assertTrue(scratch.create("output", ".jar").isFile());
+        }
+        assertFalse(dir.exists());
+        TemporaryFiles.pruneEmptyDirectory(dir); // Repeating cleanup is harmless.
+
+        File occupied = temporary.newFolder();
+        File unrelated = new File(occupied, "keep.log");
+        assertTrue(unrelated.createNewFile());
+        try (TemporaryFiles scratch = new TemporaryFiles(occupied, true)) {
+            assertTrue(scratch.create("output", ".jar").isFile());
+        }
+        assertArrayEquals(new String[]{"keep.log"}, occupied.list());
     }
 }

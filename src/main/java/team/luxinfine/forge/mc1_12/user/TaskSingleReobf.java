@@ -136,7 +136,7 @@ public class TaskSingleReobf extends DefaultTask
     @TaskAction
     public void doTask() throws IOException
     {
-        try (TemporaryFiles scratch = new TemporaryFiles(getTemporaryDir())) {
+        try (TemporaryFiles scratch = new TemporaryFiles(getTemporaryDir(), true)) {
             // prepare Srgs
             File srg = scratch.create("reobf-default", ".srg");
             File srgLines = scratch.create("reobf-extraLines", ".srg");

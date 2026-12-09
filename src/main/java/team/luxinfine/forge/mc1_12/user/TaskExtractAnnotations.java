@@ -24,6 +24,7 @@ import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.Collections;
 import java.util.Date;
 import java.util.Map;
@@ -42,6 +43,7 @@ import com.google.common.io.ByteStreams;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
+import net.minecraftforge.gradle.TemporaryFiles;
 import team.luxinfine.forge.mc1_12.common.Constants;
 import team.luxinfine.forge.mc1_12.util.AnnotationUtils;
 import team.luxinfine.forge.mc1_12.util.AnnotationUtils.ASMInfo;
@@ -60,23 +62,19 @@ public class TaskExtractAnnotations extends DefaultTask
     }
 
     @TaskAction
-    public void doTask() /*throws IOException*/
+    public void doTask()
     {
-        try { //Temporary for now, so we dont break people's builds... at least... we shouldn't.
-        File out = getJar();
-        File tempIn = File.createTempFile("input", ".jar", getTemporaryDir());
-        File tempOut = File.createTempFile("output", ".jar", getTemporaryDir());
-        tempIn.deleteOnExit();
-        tempOut.deleteOnExit();
-
-        Constants.copyFile(out, tempIn); // copy the to-be-output jar to the temporary input location. because output == input
-
-        processJar(tempIn, tempOut);
-
-        Constants.copyFile(tempOut, out);// This is the only 'destructive' line, IF we do error on here. then something is screwy... If we error above then it'd be just like this never run.
-        tempOut.delete();
-        } catch (IOException e) {
-            this.getProject().getLogger().error("Error while building FML annotations cache: " + e.getMessage(), e);
+        try (TemporaryFiles scratch = new TemporaryFiles(getTemporaryDir(), true))
+        {
+            File jar = getJar();
+            File output = scratch.create("output", ".jar");
+            // processJar closes the original before we replace it; no copy of the input is needed.
+            processJar(jar, output);
+            Constants.copyFile(output, jar);
+        }
+        catch (IOException e)
+        {
+            getLogger().error("Error while building FML annotations cache: " + e.getMessage(), e);
         }
     }
 
@@ -100,7 +98,11 @@ public class TaskExtractAnnotations extends DefaultTask
                 n.setTime(e.getTime());
                 out.putNextEntry(n);
 
-                byte[] data = ByteStreams.toByteArray(in.getInputStream(e));
+                byte[] data;
+                try (InputStream entry = in.getInputStream(e))
+                {
+                    data = ByteStreams.toByteArray(entry);
+                }
                 out.write(data);
 
                 // correct source name

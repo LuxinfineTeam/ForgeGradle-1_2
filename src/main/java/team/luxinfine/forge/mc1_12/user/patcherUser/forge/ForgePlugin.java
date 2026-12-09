@@ -348,13 +348,22 @@ public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
         }
         removeProjectWorkspaceFile(recompile.getOutJar());
 
-        // These are exact task-owned paths left by older builds.
-        Files.deleteIfExists(new File(deobf.getTemporaryDir(), "deobfed.jar").toPath());
-        Files.deleteIfExists(new File(decompiler.getTemporaryDir(), deobfOutput.getName()).toPath());
-        Files.deleteIfExists(new File(publisher.getTemporaryDir(), "classes.jar").toPath());
-        Files.deleteIfExists(new File(publisher.getTemporaryDir(), "sources.jar").toPath());
-        project.delete(new File(recompile.getTemporaryDir(), "sources"),
-                new File(recompile.getTemporaryDir(), "compiled"));
+        // These are exact task-owned paths left by older builds. Gradle can recreate the
+        // directory on demand; keep it if it contains anything we do not own.
+        File deobfTemp = deobf.getTemporaryDir();
+        File decompilerTemp = decompiler.getTemporaryDir();
+        File publisherTemp = publisher.getTemporaryDir();
+        File recompileTemp = recompile.getTemporaryDir();
+        Files.deleteIfExists(new File(deobfTemp, "deobfed.jar").toPath());
+        Files.deleteIfExists(new File(deobfTemp, "transformed.json").toPath());
+        Files.deleteIfExists(new File(decompilerTemp, deobfOutput.getName()).toPath());
+        Files.deleteIfExists(new File(publisherTemp, "classes.jar").toPath());
+        Files.deleteIfExists(new File(publisherTemp, "sources.jar").toPath());
+        project.delete(new File(recompileTemp, "sources"), new File(recompileTemp, "compiled"));
+        for (File directory : Arrays.asList(deobfTemp, decompilerTemp, publisherTemp, recompileTemp))
+        {
+            TemporaryFiles.pruneEmptyDirectory(directory);
+        }
     }
 
     private void removeProjectWorkspaceFile(File file) throws IOException
