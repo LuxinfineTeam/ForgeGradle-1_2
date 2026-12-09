@@ -39,6 +39,7 @@ import org.gradle.api.file.FileVisitor;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.specs.Spec;
 import org.gradle.api.tasks.Input;
+import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFile;
 import org.gradle.api.tasks.InputFiles;
 import org.gradle.api.tasks.Internal;
@@ -125,10 +126,19 @@ public class SplitJarTask extends CachedTask implements PatternFilterable
         }
     }
 
+    @Input
+    public String getArchiveFilterKey() {
+        return pattern.isCaseSensitive() + " " + pattern.getIncludes() + " " + pattern.getExcludes();
+    }
+
     @InputFiles
     @PathSensitive(PathSensitivity.RELATIVE)
     public Provider<FileCollection> getInputFiles() {
-        return getProject().provider(() -> getProject().zipTree(getInJar()).matching(pattern));
+        // Hash the whole input JAR and glob filters without materializing its entries.
+        // Preserve the matched-entry snapshot for custom predicates.
+        return getProject().provider(() -> pattern.getIncludeSpecs().isEmpty() && pattern.getExcludeSpecs().isEmpty()
+                ? getProject().files()
+                : getProject().zipTree(getInJar()).matching(pattern));
     }
 
     public File getInJar()

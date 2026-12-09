@@ -115,12 +115,24 @@ public class ExtractConfigTask extends CachedTask implements PatternFilterable
         return getProject().getConfigurations().getByName(config);
     }
 
+    @Input
+    public String getArchiveFilterKey() {
+        return patternSet.isCaseSensitive() + " " + patternSet.getIncludes() + " " + patternSet.getExcludes();
+    }
+
     @InputFiles
     @PathSensitive(PathSensitivity.RELATIVE)
     public Provider<FileCollection> getInputFiles() {
-        return getProject().provider(() -> StreamSupport.stream(getConfigFiles().spliterator(), false)
-                .map(it -> (FileCollection)getProject().zipTree(it).matching(patternSet))
-                .reduce(getProject().files(), FileCollection::plus));
+        // The archive bytes and glob filters already contribute to the cache key.
+        // Only custom predicates need the old snapshot of the matched entries.
+        return getProject().provider(() -> {
+            if (patternSet.getIncludeSpecs().isEmpty() && patternSet.getExcludeSpecs().isEmpty()) {
+                return getProject().files();
+            }
+            return StreamSupport.stream(getConfigFiles().spliterator(), false)
+                    .map(it -> (FileCollection)getProject().zipTree(it).matching(patternSet))
+                    .reduce(getProject().files(), FileCollection::plus);
+        });
     }
 
     public void setDestinationDir(Object dest)

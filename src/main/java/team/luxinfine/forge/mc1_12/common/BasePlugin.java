@@ -71,6 +71,7 @@ import com.google.gson.reflect.TypeToken;
 
 import groovy.lang.Closure;
 import net.minecraftforge.gradle.ForgeProjectSupport;
+import team.luxinfine.forge.mc1_12.tasks.CleanExpandedArchives;
 import team.luxinfine.forge.mc1_12.tasks.CrowdinDownload;
 import team.luxinfine.forge.mc1_12.tasks.Download;
 import team.luxinfine.forge.mc1_12.tasks.DownloadAssetsTask;
@@ -584,6 +585,13 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
             extractMcpMappings.setConfig(CONFIG_MAPPINGS);
             extractMcpMappings.setDoesCache(true);
         }
+
+        CleanExpandedArchives cleanExpanded = makeTask("cleanForgeExpandedArchives", CleanExpandedArchives.class);
+        // Wait for all scheduled archive readers; some still use Gradle's ZIP visitor
+        // while producing real outputs, but no downstream task needs expanded copies.
+        project.getTasks().withType(ExtractConfigTask.class).configureEach(task -> task.finalizedBy(cleanExpanded));
+        splitServer.finalizedBy(cleanExpanded);
+        cleanExpanded.mustRunAfter(project.getTasks().withType(ExtractConfigTask.class), splitServer);
 
         GenSrgs genSrgs = makeTask(TASK_GENERATE_SRGS, GenSrgs.class);
         {
