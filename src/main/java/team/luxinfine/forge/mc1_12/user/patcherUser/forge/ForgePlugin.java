@@ -272,7 +272,10 @@ public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
 
                 Set<File> rules = projectAts(accessTransformers, forgeAt);
                 Entry selected = workspace.overlay(base, rules);
-                if (selected != base && !selected.isComplete())
+                // This exact artifact was already CRC-checked while configuring this build.
+                // Recheck existence in case a user removed files while Gradle was running.
+                boolean alreadyValidated = selected.version.equals(publishedVersion) && selected.isPresent();
+                if (selected != base && !alreadyValidated && !selected.isComplete())
                 {
                     File classes = new File(task.getTemporaryDir(), "classes.jar");
                     File sources = new File(task.getTemporaryDir(), "sources.jar");

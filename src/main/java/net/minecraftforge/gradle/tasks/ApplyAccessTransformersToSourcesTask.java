@@ -1,5 +1,6 @@
 package net.minecraftforge.gradle.tasks;
 
+import com.google.common.io.ByteStreams;
 import net.minecraftforge.gradle.delayed.DelayedFile;
 import org.gradle.api.DefaultTask;
 import org.gradle.api.Task;
@@ -30,6 +31,8 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -132,9 +135,7 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
 
     public static void rewrite(Task task, File in, File clean, File transformed, File out) throws IOException {
         out.getParentFile().mkdirs();
-        Map<String, ClassInfo> cleanClasses = readAccesses(clean);
-        Map<String, ClassInfo> atClasses = readAccesses(transformed);
-        Map<String, ClassChange> changes = diff(cleanClasses, atClasses);
+        Map<String, ClassChange> changes = diffArchives(clean, transformed);
         task.getLogger().info("AT sources bytecode diff: {} -> {}, {} class(es) changed",
                 clean, transformed, changes.size());
         if (changes.isEmpty()) {
@@ -142,29 +143,41 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
             return;
         }
 
+        Set<String> changedSources = new HashSet<>();
+        for (String owner : changes.keySet()) {
+            String name = owner.replace('.', '/');
+            while (true) {
+                changedSources.add(name + ".java");
+                int nested = name.lastIndexOf('$');
+                if (nested < 0) break;
+                name = name.substring(0, nested);
+            }
+        }
+
         URLClassLoader jdtLoader = createJdtLoader(task);
         try {
             try (ZipFile zip = new ZipFile(in);
                  ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(out.toPath()))) {
                 Enumeration<? extends ZipEntry> enumeration = zip.entries();
+                byte[] buffer = new byte[32768];
                 while (enumeration.hasMoreElements()) {
                     ZipEntry entry = enumeration.nextElement();
-                    byte[] data = readFully(zip.getInputStream(entry));
-
-                    if (entry.getName().endsWith(".java") && !entry.getName().endsWith("package-info.java")) {
-                        String className = entry.getName()
-                                .substring(0, entry.getName().length() - ".java".length())
-                                .replace('/', '.');
-                        String source = new String(data, StandardCharsets.UTF_8);
-                        String rewritten = applyChanges(task, source, className, changes, jdtLoader);
-                        data = rewritten.getBytes(StandardCharsets.UTF_8);
-                    }
-
+                    String name = entry.getName();
                     // Do not carry the old CRC, uncompressed size or compressed size into rewritten entries.
-                    ZipEntry rewritten = new ZipEntry(entry.getName());
+                    ZipEntry rewritten = new ZipEntry(name);
                     rewritten.setTime(entry.getTime());
                     output.putNextEntry(rewritten);
-                    output.write(data);
+                    if (changedSources.contains(name) && !name.endsWith("package-info.java")) {
+                        String className = name.substring(0, name.length() - ".java".length()).replace('/', '.');
+                        String source = new String(readFully(zip.getInputStream(entry)), StandardCharsets.UTF_8);
+                        output.write(applyChanges(task, source, className, changes, jdtLoader)
+                                .getBytes(StandardCharsets.UTF_8));
+                    } else {
+                        try (InputStream input = zip.getInputStream(entry)) {
+                            int read;
+                            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+                        }
+                    }
                     output.closeEntry();
                 }
             }
@@ -178,114 +191,118 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
         }
     }
 
-    private static Map<String, ClassInfo> readAccesses(File jar) throws IOException {
-        Map<String, ClassInfo> result = new HashMap<>();
-        try (ZipFile zip = new ZipFile(jar)) {
-            Enumeration<? extends ZipEntry> enumeration = zip.entries();
-            while (enumeration.hasMoreElements()) {
-                ZipEntry entry = enumeration.nextElement();
-                if (!entry.getName().endsWith(".class"))
-                    continue;
-
-                byte[] data = readFully(zip.getInputStream(entry));
-                ClassReader reader = new ClassReader(data);
-                ClassInfo info = new ClassInfo();
-                reader.accept(new ClassVisitor(Opcodes.ASM9) {
-                    @Override
-                    public void visit(int version, int access, String name, String signature,
-                                      String superName, String[] interfaces) {
-                        info.access = access;
-                    }
-
-                    @Override
-                    public void visitInnerClass(String name, String outerName, String innerName, int access) {
-                        if (name.equals(reader.getClassName())) info.access = access;
-                    }
-
-                    @Override
-                    public FieldVisitor visitField(int access, String name, String desc,
-                                                   String signature, Object value) {
-                        info.fields.put(name, new MemberAccess(access, -1));
-                        return null;
-                    }
-
-                    @Override
-                    public MethodVisitor visitMethod(int access, String name, String desc,
-                                                     String signature, String[] exceptions) {
-                        if ("<clinit>".equals(name) || (access & (Opcodes.ACC_SYNTHETIC | Opcodes.ACC_BRIDGE)) != 0)
-                            return null;
-                        info.methods.put(name + desc, new MemberAccess(access, -1));
-                        return null;
-                    }
-                }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-                result.put(reader.getClassName().replace('/', '.'), info);
-            }
-        }
-        return result;
-    }
-
-    private static Map<String, ClassChange> diff(Map<String, ClassInfo> clean, Map<String, ClassInfo> at) {
+    private static Map<String, ClassChange> diffArchives(File clean, File transformed) throws IOException {
         Map<String, ClassChange> changes = new HashMap<>();
-        for (Map.Entry<String, ClassInfo> entry : clean.entrySet()) {
-            ClassInfo after = at.get(entry.getKey());
-            if (after == null)
-                continue;
-
-            ClassInfo before = entry.getValue();
-            ClassChange change = new ClassChange();
-            int classDelta = before.access ^ after.access;
-            if ((classDelta & VISIBILITY_MASK) != 0 || (classDelta & Opcodes.ACC_FINAL) != 0) {
-                change.classChanged = true;
-                change.classAccess = after.access;
-                change.classVisibilityChanged = (classDelta & VISIBILITY_MASK) != 0;
-                change.classFinalChanged = (classDelta & Opcodes.ACC_FINAL) != 0;
+        try (ZipFile before = new ZipFile(clean); ZipFile after = new ZipFile(transformed)) {
+            Enumeration<? extends ZipEntry> entries = before.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry oldEntry = entries.nextElement();
+                if (!oldEntry.getName().endsWith(".class")) continue;
+                // AT processing preserves names. Compare one pair at a time instead of
+                // retaining all declarations in both Minecraft JARs until the end.
+                ZipEntry newEntry = after.getEntry(oldEntry.getName());
+                if (newEntry == null) continue;
+                byte[] oldBytes = readClassEntry(before, oldEntry);
+                byte[] newBytes = readClassEntry(after, newEntry);
+                if (Arrays.equals(oldBytes, newBytes)) continue;
+                ClassReader original = new ClassReader(oldBytes);
+                ClassChange change = diff(readAccess(original), readAccess(new ClassReader(newBytes)));
+                if (!change.isEmpty()) changes.put(original.getClassName().replace('/', '.'), change);
             }
-
-            for (Map.Entry<String, MemberAccess> field : before.fields.entrySet()) {
-                MemberAccess newAccess = after.fields.get(field.getKey());
-                if (newAccess == null)
-                    continue;
-                int delta = field.getValue().access ^ newAccess.access;
-                boolean visibility = (delta & VISIBILITY_MASK) != 0;
-                boolean fin = (delta & Opcodes.ACC_FINAL) != 0;
-                if (visibility || fin)
-                    change.fields.put(field.getKey(),
-                            new MemberChange(field.getKey(), -1, newAccess.access, visibility, fin));
-            }
-
-            Map<String, Integer> methodCounts = new HashMap<>();
-            Map<String, Integer> simpleCounts = new HashMap<>();
-            for (String method : before.methods.keySet()) {
-                int paren = method.indexOf('(');
-                String name = method.substring(0, paren);
-                Type[] args = Type.getArgumentTypes(method.substring(paren));
-                methodCounts.merge(methodKey(name, args.length), 1, Integer::sum);
-                simpleCounts.merge(methodKey(name, args, true), 1, Integer::sum);
-            }
-            for (Map.Entry<String, MemberAccess> method : before.methods.entrySet()) {
-                MemberAccess newAccess = after.methods.get(method.getKey());
-                if (newAccess == null)
-                    continue;
-                int delta = method.getValue().access ^ newAccess.access;
-                boolean visibility = (delta & VISIBILITY_MASK) != 0;
-                boolean fin = (delta & Opcodes.ACC_FINAL) != 0;
-                if (visibility || fin) {
-                    int paren = method.getKey().indexOf('(');
-                    String name = method.getKey().substring(0, paren);
-                    Type[] args = Type.getArgumentTypes(method.getKey().substring(paren));
-                    MemberChange member = new MemberChange(name, args.length, newAccess.access, visibility, fin);
-                    change.methods.put(methodKey(name, args, false), member);
-                    String simple = methodKey(name, args, true);
-                    if (simpleCounts.get(simple) == 1) change.methods.put(simple, member);
-                    String arity = methodKey(name, args.length);
-                    if (methodCounts.get(arity) == 1) change.methods.put(arity, member);
-                }
-            }
-
-            if (!change.isEmpty())
-                changes.put(entry.getKey(), change);
         }
         return changes;
+    }
+
+    private static ClassInfo readAccess(ClassReader reader) {
+        ClassInfo info = new ClassInfo();
+        reader.accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public void visit(int version, int access, String name, String signature,
+                              String superName, String[] interfaces) {
+                info.access = access;
+            }
+
+            @Override
+            public void visitInnerClass(String name, String outerName, String innerName, int access) {
+                if (name.equals(reader.getClassName())) info.access = access;
+            }
+
+            @Override
+            public FieldVisitor visitField(int access, String name, String desc,
+                                           String signature, Object value) {
+                info.fields.put(name, access);
+                return null;
+            }
+
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String desc,
+                                             String signature, String[] exceptions) {
+                if ("<clinit>".equals(name) || (access & (Opcodes.ACC_SYNTHETIC | Opcodes.ACC_BRIDGE)) != 0)
+                    return null;
+                info.methods.put(name + desc, access);
+                return null;
+            }
+        }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return info;
+    }
+
+    private static ClassChange diff(ClassInfo before, ClassInfo after) {
+        ClassChange change = new ClassChange();
+        int classDelta = before.access ^ after.access;
+        if ((classDelta & VISIBILITY_MASK) != 0 || (classDelta & Opcodes.ACC_FINAL) != 0) {
+            change.classChanged = true;
+            change.classAccess = after.access;
+            change.classVisibilityChanged = (classDelta & VISIBILITY_MASK) != 0;
+            change.classFinalChanged = (classDelta & Opcodes.ACC_FINAL) != 0;
+        }
+
+        for (Map.Entry<String, Integer> field : before.fields.entrySet()) {
+            Integer newAccess = after.fields.get(field.getKey());
+            if (newAccess == null)
+                continue;
+            int delta = field.getValue() ^ newAccess;
+            boolean visibility = (delta & VISIBILITY_MASK) != 0;
+            boolean fin = (delta & Opcodes.ACC_FINAL) != 0;
+            if (visibility || fin)
+                change.fields.put(field.getKey(),
+                        new MemberChange(newAccess, visibility, fin));
+        }
+
+        Map<String, Integer> methodCounts = null;
+        Map<String, Integer> simpleCounts = null;
+        for (Map.Entry<String, Integer> method : before.methods.entrySet()) {
+            Integer newAccess = after.methods.get(method.getKey());
+            if (newAccess == null)
+                continue;
+            int delta = method.getValue() ^ newAccess;
+            boolean visibility = (delta & VISIBILITY_MASK) != 0;
+            boolean fin = (delta & Opcodes.ACC_FINAL) != 0;
+            if (visibility || fin) {
+                // Most classes have no changed methods; don't build overload indexes for them.
+                if (methodCounts == null) {
+                    methodCounts = new HashMap<>();
+                    simpleCounts = new HashMap<>();
+                    for (String signature : before.methods.keySet()) {
+                        int paren = signature.indexOf('(');
+                        String name = signature.substring(0, paren);
+                        Type[] args = Type.getArgumentTypes(signature.substring(paren));
+                        methodCounts.merge(methodKey(name, args.length), 1, Integer::sum);
+                        simpleCounts.merge(methodKey(name, args, true), 1, Integer::sum);
+                    }
+                }
+                int paren = method.getKey().indexOf('(');
+                String name = method.getKey().substring(0, paren);
+                Type[] args = Type.getArgumentTypes(method.getKey().substring(paren));
+                MemberChange member = new MemberChange(newAccess, visibility, fin);
+                change.methods.put(methodKey(name, args, false), member);
+                String simple = methodKey(name, args, true);
+                if (simpleCounts.get(simple) == 1) change.methods.put(simple, member);
+                String arity = methodKey(name, args.length);
+                if (methodCounts.get(arity) == 1) change.methods.put(arity, member);
+            }
+        }
+
+        return change;
     }
 
     private static String applyChanges(Task task, String source, String sourceClass, Map<String, ClassChange> changes,
@@ -428,24 +445,34 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
         return dir;
     }
 
+    private static boolean isSignature(String name) {
+        return name.startsWith("META-INF/") && (name.endsWith(".SF") || name.endsWith(".RSA")
+                || name.endsWith(".DSA") || name.startsWith("META-INF/SIG-"));
+    }
+
     private static void stripSignatures(File source, File target) throws IOException {
-        try (ZipFile zip = new ZipFile(source);
-             ZipOutputStream output = new ZipOutputStream(new FileOutputStream(target))) {
-            Enumeration<? extends ZipEntry> entries = zip.entries();
-            while (entries.hasMoreElements()) {
-                ZipEntry entry = entries.nextElement();
-                String name = entry.getName();
-                if (name.startsWith("META-INF/") && (name.endsWith(".SF") || name.endsWith(".RSA")
-                        || name.endsWith(".DSA") || name.startsWith("META-INF/SIG-")))
-                    continue;
-                output.putNextEntry(new ZipEntry(name));
-                try (InputStream input = zip.getInputStream(entry)) {
-                    byte[] buffer = new byte[8192];
-                    int read;
-                    while ((read = input.read(buffer)) != -1)
-                        output.write(buffer, 0, read);
+        try (ZipFile zip = new ZipFile(source)) {
+            // The bundled Eclipse classes are already unsigned. A direct copy avoids
+            // decompressing and recompressing the whole plugin on first AT use.
+            if (zip.stream().noneMatch(entry -> isSignature(entry.getName()))) {
+                Files.copy(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                return;
+            }
+            try (ZipOutputStream output = new ZipOutputStream(new FileOutputStream(target))) {
+                byte[] buffer = new byte[32768];
+                Enumeration<? extends ZipEntry> entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    String name = entry.getName();
+                    if (isSignature(name))
+                        continue;
+                    output.putNextEntry(new ZipEntry(name));
+                    try (InputStream input = zip.getInputStream(entry)) {
+                        int read;
+                        while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+                    }
+                    output.closeEntry();
                 }
-                output.closeEntry();
             }
         }
     }
@@ -472,6 +499,19 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
         return key.append(']').toString();
     }
 
+    private static byte[] readClassEntry(ZipFile zip, ZipEntry entry) throws IOException {
+        long size = entry.getSize();
+        if (size >= 0 && size <= 1_048_576) {
+            byte[] data = new byte[(int) size];
+            try (InputStream input = zip.getInputStream(entry)) {
+                if (ByteStreams.read(input, data, 0, data.length) == data.length && input.read() == -1)
+                    return data;
+            }
+        }
+        // Keep support for unusually large entries and archives with inaccurate sizes.
+        return readFully(zip.getInputStream(entry));
+    }
+
     private static byte[] readFully(InputStream stream) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
@@ -484,18 +524,8 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
 
     private static final class ClassInfo {
         int access;
-        final Map<String, MemberAccess> fields = new HashMap<>();
-        final Map<String, MemberAccess> methods = new HashMap<>();
-    }
-
-    private static final class MemberAccess {
-        final int access;
-        final int argCount;
-
-        MemberAccess(int access, int argCount) {
-            this.access = access;
-            this.argCount = argCount;
-        }
+        final Map<String, Integer> fields = new HashMap<>();
+        final Map<String, Integer> methods = new HashMap<>();
     }
 
     private static final class ClassChange {
@@ -512,15 +542,11 @@ public class ApplyAccessTransformersToSourcesTask extends DefaultTask {
     }
 
     private static final class MemberChange {
-        final String name;
-        final int argCount;
         final int access;
         final boolean visibilityChanged;
         final boolean finalChanged;
 
-        MemberChange(String name, int argCount, int access, boolean visibilityChanged, boolean finalChanged) {
-            this.name = name;
-            this.argCount = argCount;
+        MemberChange(int access, boolean visibilityChanged, boolean finalChanged) {
             this.access = access;
             this.visibilityChanged = visibilityChanged;
             this.finalChanged = finalChanged;

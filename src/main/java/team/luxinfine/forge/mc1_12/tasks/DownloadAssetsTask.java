@@ -86,7 +86,7 @@ public class DownloadAssetsTask extends DefaultTask
         }
 
         // make thread pool
-        ThreadPoolExecutor executor = (ThreadPoolExecutor) Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors()*2);
+        ThreadPoolExecutor executor = (ThreadPoolExecutor) Executors.newFixedThreadPool(Math.min(8, Runtime.getRuntime().availableProcessors() * 2));
 
         for (Entry<String, AssetEntry> e : index.objects.entrySet())
         {
@@ -175,8 +175,6 @@ public class DownloadAssetsTask extends DefaultTask
         @Override
         public Boolean call()
         {
-            boolean worked = true;
-
             for (int tryNum = 1; tryNum < MAX_TRIES + 1; tryNum++)
             {
                 try
@@ -197,8 +195,8 @@ public class DownloadAssetsTask extends DefaultTask
                         if (checkFileCorrupt(localMc, asset.size, asset.hash))
                         {
                             // download
-                            ReadableByteChannel channel = Channels.newChannel(new URL(Constants.URL_ASSETS + "/" + asset.path).openStream());
-                            try (FileOutputStream fout = new FileOutputStream(file);
+                            try (ReadableByteChannel channel = Channels.newChannel(new URL(Constants.URL_ASSETS + "/" + asset.path).openStream());
+                                 FileOutputStream fout = new FileOutputStream(file);
                                  FileChannel fileChannel = fout.getChannel())
                             {
                                 fileChannel.transferFrom(channel, 0, asset.size);
@@ -209,6 +207,8 @@ public class DownloadAssetsTask extends DefaultTask
                             // copy from MC
                             Constants.copyFile(localMc, file, asset.size);
                         }
+                        if (checkFileCorrupt(file, asset.size, asset.hash))
+                            throw new IOException("Incomplete or corrupt asset " + asset.name);
                     }
 
 
@@ -223,16 +223,16 @@ public class DownloadAssetsTask extends DefaultTask
                         }
                     }
 
+                    return true; // Retry failures only, not already verified assets.
                 }
                 catch (Exception e)
                 {
                     LOGGER.error("Error downloading asset (try {}) : {}", tryNum, asset.name);
                     e.printStackTrace();
-                    worked = false;
                 }
             }
 
-            return worked;
+            return false;
         }
     }
 }

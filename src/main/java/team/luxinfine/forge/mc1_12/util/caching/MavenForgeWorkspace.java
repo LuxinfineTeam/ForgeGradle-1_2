@@ -74,9 +74,14 @@ public final class MavenForgeWorkspace
             pom = dir.resolve(base + ".pom");
         }
 
+        public boolean isPresent()
+        {
+            return Files.isRegularFile(pom) && Files.isRegularFile(classes) && Files.isRegularFile(sources);
+        }
+
         public boolean isComplete()
         {
-            return Files.isRegularFile(pom) && WorkspaceJarCache.validJar(classes) && WorkspaceJarCache.validJar(sources);
+            return isPresent() && WorkspaceJarCache.validJar(classes) && WorkspaceJarCache.validJar(sources);
         }
 
         public void publish(Path binary, Path sourceArchive) throws IOException
