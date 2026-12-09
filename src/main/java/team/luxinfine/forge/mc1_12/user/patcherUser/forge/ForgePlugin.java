@@ -26,6 +26,7 @@ import static team.luxinfine.forge.mc1_12.common.Constants.REPLACE_MC_VERSION;
 import static team.luxinfine.forge.mc1_12.user.patcherUser.PatcherUserConstants.AT_USERDEV;
 import static team.luxinfine.forge.mc1_12.user.patcherUser.PatcherUserConstants.CONFIG_USERDEV;
 import static team.luxinfine.forge.mc1_12.user.patcherUser.PatcherUserConstants.JSON_USERDEV;
+import static team.luxinfine.forge.mc1_12.user.patcherUser.PatcherUserConstants.TASK_PATCH;
 import static team.luxinfine.forge.mc1_12.user.UserConstants.TASK_REOBF;
 
 import java.io.File;
@@ -33,6 +34,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URISyntaxException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -54,6 +57,7 @@ import org.gradle.api.tasks.bundling.Jar;
 
 import com.google.common.base.Strings;
 import team.luxinfine.forge.mc1_12.common.Constants;
+import team.luxinfine.forge.mc1_12.tasks.AbstractEditJarTask;
 import team.luxinfine.forge.mc1_12.tasks.CreateStartTask;
 import team.luxinfine.forge.mc1_12.tasks.DeobfuscateJar;
 import team.luxinfine.forge.mc1_12.tasks.fernflower.ApplyFernFlowerTask;
@@ -64,6 +68,7 @@ import team.luxinfine.forge.mc1_12.user.TaskSingleReobf;
 import team.luxinfine.forge.mc1_12.user.UserConstants;
 import team.luxinfine.forge.mc1_12.user.patcherUser.PatcherUserBasePlugin;
 import net.minecraftforge.gradle.GradleConfigurationException;
+import net.minecraftforge.gradle.TemporaryFiles;
 import net.minecraftforge.gradle.tasks.ApplyAccessTransformersToSourcesTask;
 import team.luxinfine.forge.mc1_12.util.caching.MavenForgeWorkspace;
 import team.luxinfine.forge.mc1_12.util.caching.MavenForgeWorkspace.Entry;
@@ -277,23 +282,32 @@ public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
                 boolean alreadyValidated = selected.version.equals(publishedVersion) && selected.isPresent();
                 if (selected != base && !alreadyValidated && !selected.isComplete())
                 {
-                    File classes = new File(task.getTemporaryDir(), "classes.jar");
-                    File sources = new File(task.getTemporaryDir(), "sources.jar");
-                    DeobfuscateJar.applyWorkspaceAccess(task.getLogger(), base.classes.toFile(), classes,
-                            rules, bin.getMethodCsv(), bin.getFieldCsv(), deobf.isFailOnAtError());
-                    ApplyAccessTransformersToSourcesTask.rewrite(task, base.sources.toFile(),
-                            base.classes.toFile(), classes, sources);
-                    selected.publish(classes.toPath(), sources.toPath());
+                    try (TemporaryFiles scratch = new TemporaryFiles(task.getTemporaryDir()))
+                    {
+                        File classes = scratch.create("classes-", ".jar");
+                        File sources = scratch.create("sources-", ".jar");
+                        DeobfuscateJar.applyWorkspaceAccess(task.getLogger(), base.classes.toFile(), classes,
+                                rules, bin.getMethodCsv(), bin.getFieldCsv(), deobf.isFailOnAtError());
+                        ApplyAccessTransformersToSourcesTask.rewrite(task, base.sources.toFile(),
+                                base.classes.toFile(), classes, sources);
+                        selected.publish(classes.toPath(), sources.toPath());
+                    }
                     task.getLogger().lifecycle("Published Forge 1.12.2 AT overlay: {}", selected.version);
                 }
                 else if (selected != base)
                 {
                     task.getLogger().lifecycle("Forge 1.12.2 AT overlay cache hit: {}", selected.version);
                 }
-                // During first setup Gradle already built the graph, so compilation uses a produced file.
-                // Keep it outside the immutable repository; refresh switches to the Maven module.
-                if (publishedVersion == null || !localWorkspaceJar.isFile())
-                    WorkspaceJarCache.copyAtomically(selected.classes, localWorkspaceJar.toPath());
+                // Only the first setup graph still has a file dependency. In a warm graph
+                // consumers already use the Maven coordinate, so discard the old alias.
+                if (publishedVersion == null)
+                    WorkspaceJarCache.linkOrCopyAtomically(selected.classes, localWorkspaceJar.toPath());
+                else
+                    removeProjectWorkspaceFile(localWorkspaceJar);
+
+                // All further consumers use the published classes/sources (or the alias).
+                // Explicit requests for intermediate tasks may still need their own output.
+                cleanupWorkspaceIntermediates(task, deobf, decompiler, recompile);
             }
             catch (IOException e)
             {
@@ -310,6 +324,49 @@ public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
         deps.remove(recompile);
         deps.add(publishWorkspace);
         setup.setDependsOn(deps);
+    }
+
+    private void cleanupWorkspaceIntermediates(Task publisher, DeobfuscateJar deobf,
+            ApplyFernFlowerTask decompiler, TaskRecompileMc recompile) throws IOException
+    {
+        String[] sourceStages = {UserConstants.TASK_POST_DECOMP, TASK_PATCH, UserConstants.TASK_REMAP};
+        Set<String> pipeline = new LinkedHashSet<>(Arrays.asList(sourceStages));
+        pipeline.addAll(Arrays.asList(UserConstants.TASK_DEOBF, UserConstants.TASK_DECOMPILE,
+                UserConstants.TASK_RECOMPILE));
+        for (String request : project.getGradle().getStartParameter().getTaskNames())
+        {
+            String name = request.substring(request.lastIndexOf(':') + 1);
+            if (pipeline.contains(name)) return;
+        }
+        File deobfOutput = deobf.getOutJar();
+        removeProjectWorkspaceFile(deobfOutput);
+        removeProjectWorkspaceFile(decompiler.getOutJar());
+        for (String stage : sourceStages)
+        {
+            AbstractEditJarTask task = (AbstractEditJarTask) project.getTasks().getByName(stage);
+            removeProjectWorkspaceFile(task.getOutJar());
+        }
+        removeProjectWorkspaceFile(recompile.getOutJar());
+
+        // These are exact task-owned paths left by older builds.
+        Files.deleteIfExists(new File(deobf.getTemporaryDir(), "deobfed.jar").toPath());
+        Files.deleteIfExists(new File(decompiler.getTemporaryDir(), deobfOutput.getName()).toPath());
+        Files.deleteIfExists(new File(publisher.getTemporaryDir(), "classes.jar").toPath());
+        Files.deleteIfExists(new File(publisher.getTemporaryDir(), "sources.jar").toPath());
+        project.delete(new File(recompile.getTemporaryDir(), "sources"),
+                new File(recompile.getTemporaryDir(), "compiled"));
+    }
+
+    private void removeProjectWorkspaceFile(File file) throws IOException
+    {
+        Path path = file.toPath().toAbsolutePath().normalize();
+        Path cache = delayedFile(Constants.DIR_LOCAL_CACHE).call().toPath().toAbsolutePath().normalize();
+        // Never remove files from Gradle User Home, Maven Local, or custom task outputs.
+        if (cache.equals(path.getParent()) && path.getFileName().toString().contains("-PROJECT("))
+        {
+            Files.deleteIfExists(path);
+            Files.deleteIfExists(path.resolveSibling(path.getFileName() + ".md5"));
+        }
     }
 
     private Set<File> projectAts(FileCollection all, File forgeAt) throws IOException

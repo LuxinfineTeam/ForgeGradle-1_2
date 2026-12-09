@@ -97,37 +97,44 @@ public class TaskRecompileMc extends CachedTask
         tempSrc.mkdirs();
         tempCls.mkdirs();
 
-        // extract sources
-        extractSources(tempSrc, inJar);
+        try
+        {
+            // extract sources
+            extractSources(tempSrc, inJar);
 
-        AntBuilder ant = CreateStartTask.setupAnt(this);
-        getExtPath();
-        // recompile
-        ImmutableMap.Builder<String, Object> javacArgs = ImmutableMap.builder();
-        javacArgs
-            .put("srcDir", tempSrc.getCanonicalPath())
-            .put("destDir", tempCls.getCanonicalPath())
-            .put("failonerror", true)
-            .put("includeantruntime", false)
-            .put("classpath", compileClasspath.getAsPath())
-            .put("encoding", "utf-8")
-            .put("source", "1.8")
-            .put("target", "1.8")
-            .put("debug", "true");
-
-        //Увы, эта тулза не совместима с jdk17+, потому ищем jdk8 и запускаем через нее
-        if (compiler != null) {
+            AntBuilder ant = CreateStartTask.setupAnt(this);
+            getExtPath();
+            // recompile
+            ImmutableMap.Builder<String, Object> javacArgs = ImmutableMap.builder();
             javacArgs
-                .put("fork", true)
-                .put("executable", compiler.getExecutablePath().getAsFile().getAbsolutePath());
-        } else {
-            getLogger().warn("Java 8 toolchain is unavailable; falling back to the current javac for recompileMc.");
+                .put("srcDir", tempSrc.getCanonicalPath())
+                .put("destDir", tempCls.getCanonicalPath())
+                .put("failonerror", true)
+                .put("includeantruntime", false)
+                .put("classpath", compileClasspath.getAsPath())
+                .put("encoding", "utf-8")
+                .put("source", "1.8")
+                .put("target", "1.8")
+                .put("debug", "true");
+
+            //Увы, эта тулза не совместима с jdk17+, потому ищем jdk8 и запускаем через нее
+            if (compiler != null) {
+                javacArgs
+                    .put("fork", true)
+                    .put("executable", compiler.getExecutablePath().getAsFile().getAbsolutePath());
+            } else {
+                getLogger().warn("Java 8 toolchain is unavailable; falling back to the current javac for recompileMc.");
+            }
+
+            ant.invokeMethod("javac", javacArgs.build());
+
+            outJar.getParentFile().mkdirs();
+            createOutput(outJar, inJar, tempCls, getInResources());
         }
-
-        ant.invokeMethod("javac", javacArgs.build());
-
-        outJar.getParentFile().mkdirs();
-        createOutput(outJar, inJar, tempCls, getInResources());
+        finally
+        {
+            getProject().delete(tempSrc, tempCls);
+        }
     }
 
     private static String getExtPath()
@@ -191,20 +198,36 @@ public class TaskRecompileMc extends CachedTask
         Set<String> elementsAdded = Sets.newHashSet();
 
         // make output
-        JarOutputStream zout = new JarOutputStream(new FileOutputStream(outJar));
-
-        Visitor visitor = new Visitor(zout, elementsAdded);
-
-        // custom resources should override existing ones, so resources first.
-        if (resourceJar != null)
+        try (JarOutputStream zout = new JarOutputStream(new FileOutputStream(outJar)))
         {
-            getProject().zipTree(resourceJar).visit(visitor);
+            Visitor visitor = new Visitor(zout, elementsAdded);
+            // Custom resources take precedence over source resources and classes.
+            if (resourceJar != null) copyResources(resourceJar, zout, elementsAdded);
+            copyResources(sourceJar, zout, elementsAdded);
+            getProject().fileTree(classDir).visit(visitor);
         }
+    }
 
-        getProject().zipTree(sourceJar).visit(visitor); // then the ones from the the original sources
-        getProject().fileTree(classDir).visit(visitor); // then the classes
-
-        zout.close();
+    private static void copyResources(File archive, ZipOutputStream output, Set<String> entries)
+            throws IOException
+    {
+        try (ZipInputStream input = new ZipInputStream(new FileInputStream(archive)))
+        {
+            ZipEntry entry;
+            byte[] buffer = new byte[8192];
+            while ((entry = input.getNextEntry()) != null)
+            {
+                String name = entry.getName();
+                if (name.endsWith(".java") || !entries.add(name)) continue;
+                output.putNextEntry(new ZipEntry(name));
+                if (!entry.isDirectory())
+                {
+                    int size;
+                    while ((size = input.read(buffer)) != -1) output.write(buffer, 0, size);
+                }
+                output.closeEntry();
+            }
+        }
     }
 
     private static final class Visitor implements FileVisitor

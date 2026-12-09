@@ -284,6 +284,33 @@ public final class WorkspaceJarCache
             Files.deleteIfExists(temporary);
         }
     }
+    /** A project-local alias for an immutable Maven artifact, needed by the first setup graph. */
+    public static void linkOrCopyAtomically(Path source, Path target) throws IOException
+    {
+        if (Files.exists(target) && Files.isSameFile(source, target)) return;
+        Files.createDirectories(target.getParent());
+        Path temporary = Files.createTempFile(target.getParent(), ".fg-link-", ".tmp");
+        try
+        {
+            Files.delete(temporary);
+            try
+            {
+                Files.createLink(temporary, source);
+            }
+            catch (IOException | UnsupportedOperationException unsupported)
+            {
+                // A custom Maven local repository can be on another filesystem.
+                copyAtomically(source, target);
+                return;
+            }
+            moveIntoPlace(temporary, target);
+        }
+        finally
+        {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
     static void moveIntoPlace(Path temporary, Path target) throws IOException
     {
         try

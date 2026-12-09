@@ -49,6 +49,24 @@ public class MavenForgeWorkspaceTest
         assertTrue(first.isComplete());
     }
 
+    @Test
+    public void replacingAndRemovingTheFirstSetupAliasDoesNotChangeTheMavenArtifact() throws Exception
+    {
+        Path first = jar("first.jar", "First.class");
+        Path second = jar("second.jar", "Second.class");
+        Path alias = folder.newFolder("project").toPath().resolve("workspace.jar");
+        byte[] original = Files.readAllBytes(first);
+
+        WorkspaceJarCache.linkOrCopyAtomically(first, alias);
+        assertArrayEquals(original, Files.readAllBytes(alias));
+        WorkspaceJarCache.linkOrCopyAtomically(second, alias);
+        assertArrayEquals(Files.readAllBytes(second), Files.readAllBytes(alias));
+
+        Files.delete(alias);
+        assertArrayEquals(original, Files.readAllBytes(first));
+        assertTrue(Files.exists(second));
+    }
+
     private Path jar(String file, String entry) throws Exception
     {
         Path output = folder.newFile(file).toPath();

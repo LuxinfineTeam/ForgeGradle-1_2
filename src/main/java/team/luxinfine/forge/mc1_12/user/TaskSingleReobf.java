@@ -20,6 +20,7 @@
  */
 package team.luxinfine.forge.mc1_12.user;
 
+import net.minecraftforge.gradle.TemporaryFiles;
 import java.io.BufferedOutputStream;
 import java.io.BufferedWriter;
 import java.io.File;
@@ -135,85 +136,81 @@ public class TaskSingleReobf extends DefaultTask
     @TaskAction
     public void doTask() throws IOException
     {
-        // prepare Srgs
-        File srg = File.createTempFile("reobf-default", ".srg", getTemporaryDir());
-        File srgLines = File.createTempFile("reobf-extraLines", ".srg", getTemporaryDir());
+        try (TemporaryFiles scratch = new TemporaryFiles(getTemporaryDir())) {
+            // prepare Srgs
+            File srg = scratch.create("reobf-default", ".srg");
+            File srgLines = scratch.create("reobf-extraLines", ".srg");
 
-        srg.deleteOnExit();
-        srgLines.deleteOnExit();
-
-        if (isDecomp())
-        {
-            ReobfExceptor exc = new ReobfExceptor();
-            exc.deobfJar = getDeobfFile();
-            exc.toReobfJar = getRecompFile();
-            exc.excConfig = getExceptorCfg();
-            exc.fieldCSV = getFieldCsv();
-            exc.methodCSV = getMethodCsv();
-            exc.doFirstThings();
-            exc.buildSrg(getPrimarySrg(), srg);
-        }
-        else
-        {
-            Files.copy(getPrimarySrg(), srg);
-        }
-
-        // generate extraSrg
-        {
-            if (!srgLines.exists())
+            if (isDecomp())
             {
-                srgLines.getParentFile().mkdirs();
-                srgLines.createNewFile();
+                ReobfExceptor exc = new ReobfExceptor();
+                exc.deobfJar = getDeobfFile();
+                exc.toReobfJar = getRecompFile();
+                exc.excConfig = getExceptorCfg();
+                exc.fieldCSV = getFieldCsv();
+                exc.methodCSV = getMethodCsv();
+                exc.doFirstThings();
+                exc.buildSrg(getPrimarySrg(), srg);
+            }
+            else
+            {
+                Files.copy(getPrimarySrg(), srg);
             }
 
-            try (BufferedWriter writer = Files.newWriter(srgLines, Charsets.UTF_8))
+            // generate extraSrg
             {
-                for (String line : getExtraSrgLines())
+                if (!srgLines.exists())
                 {
-                    writer.write(line);
-                    writer.newLine();
+                    srgLines.getParentFile().mkdirs();
+                    srgLines.createNewFile();
+                }
+
+                try (BufferedWriter writer = Files.newWriter(srgLines, Charsets.UTF_8))
+                {
+                    for (String line : getExtraSrgLines())
+                    {
+                        writer.write(line);
+                        writer.newLine();
+                    }
                 }
             }
+
+            // prepare jar for reobf
+            File out = getJar(); // we will repalce the file on output
+            File tempIn = scratch.create("input", ".jar");
+
+            Constants.copyFile(out, tempIn); // copy the to-be-output jar to the temporary input location. because output == input
+
+            // pre-transform
+            List<ReobfTransformer> transformers = getPreTransformers();
+            if (!transformers.isEmpty())
+            {
+                File transformed = scratch.create("preTransformed", ".jar");
+
+                applyExtraTransformers(tempIn, transformed, transformers);
+
+                tempIn = transformed; // for later copying
+            }
+
+            // obfuscate
+            File obfuscated = scratch.create("obfuscated", ".jar");
+
+            applySpecialSource(tempIn, obfuscated, srg, srgLines, getSecondarySrgFiles());
+
+            // post transform
+            transformers = getPostTransformers();
+            if (!transformers.isEmpty())
+            {
+                File transformed = scratch.create("postTransformed", ".jar");
+
+                applyExtraTransformers(obfuscated, transformed, transformers);
+
+                obfuscated = transformed; // for later copying
+            }
+
+            // copy to output
+            Constants.copyFile(obfuscated, out);
         }
-
-        // prepare jar for reobf
-        File out = getJar(); // we will repalce the file on output
-        File tempIn = File.createTempFile("input", ".jar", getTemporaryDir());
-        tempIn.deleteOnExit();
-        Constants.copyFile(out, tempIn); // copy the to-be-output jar to the temporary input location. because output == input
-
-        // pre-transform
-        List<ReobfTransformer> transformers = getPreTransformers();
-        if (!transformers.isEmpty())
-        {
-            File transformed = File.createTempFile("preTransformed", ".jar", getTemporaryDir());
-            transformed.deleteOnExit();
-            applyExtraTransformers(tempIn, transformed, transformers);
-            tempIn.delete();
-
-            tempIn = transformed; // for later copying
-        }
-
-        // obfuscate
-        File obfuscated = File.createTempFile("obfuscated", ".jar", getTemporaryDir());
-        obfuscated.deleteOnExit();
-        applySpecialSource(tempIn, obfuscated, srg, srgLines, getSecondarySrgFiles());
-        tempIn.delete();
-
-        // post transform
-        transformers = getPostTransformers();
-        if (!transformers.isEmpty())
-        {
-            File transformed = File.createTempFile("postTransformed", ".jar", getTemporaryDir());
-            transformed.deleteOnExit();
-            applyExtraTransformers(obfuscated, transformed, transformers);
-
-            obfuscated = transformed; // for later copying
-        }
-
-        // copy to output
-        Constants.copyFile(obfuscated, out);
-        obfuscated.delete();
     }
 
     private void applySpecialSource(File input, File output, File srg, File extraSrg, FileCollection extraSrgFiles) throws IOException

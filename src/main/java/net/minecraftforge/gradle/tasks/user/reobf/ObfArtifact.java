@@ -1,5 +1,6 @@
 package net.minecraftforge.gradle.tasks.user.reobf;
 
+import net.minecraftforge.gradle.TemporaryFiles;
 import COM.rl.NameProvider;
 import COM.rl.obf.RetroGuardImpl;
 import com.google.common.collect.ImmutableSet;
@@ -310,50 +311,44 @@ public class ObfArtifact implements PublishArtifact {
      * @throws InvalidUserDataException if the there is insufficient information available to generate the signature.
      */
     void generate(ReobfExceptor exc, File defaultSrg, File extraSrg, FileCollection extraSrgFiles, boolean copyEmptyDirectories) throws Exception {
-        File toObf = getToObf();
-        if (toObf == null) {
-            throw new InvalidUserDataException("Unable to obfuscate as the file to obfuscate has not been specified");
+        try (TemporaryFiles scratch = new TemporaryFiles(caller.getTemporaryDir())) {
+            File toObf = getToObf();
+            if (toObf == null) {
+                throw new InvalidUserDataException("Unable to obfuscate as the file to obfuscate has not been specified");
+            }
+
+            // ready artifacts
+            File output = getFile();
+            File toObfTemp = scratch.create("toObf", ".jar");
+            File toInjectTemp = scratch.create("toInject", ".jar");
+            Files.copy(toObf.toPath(), toObfTemp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+
+            // ready Srg
+            File srg = (File) (spec.srg == null ? defaultSrg : spec.srg);
+            if (exc != null && srg != defaultSrg) // defualt SRG is already passed through this.
+            {
+                File tempSrg = scratch.create("reobf", ".srg");
+
+                exc.buildSrg(srg, tempSrg);
+                srg = tempSrg;
+
+            }
+
+            // obfuscate!
+            if (caller.getUseRetroGuard())
+                applyRetroGuard(toObfTemp, toInjectTemp, srg, extraSrg, extraSrgFiles);
+            else
+                applySpecialSource(toObfTemp, toInjectTemp, srg, extraSrg, extraSrgFiles, copyEmptyDirectories);
+
+            // inject mcVersion!
+            if (caller.getMcVersion().startsWith("1.8")) {
+                new McVersionTransformer(toInjectTemp, output).transform(caller.getMcVersion());
+            } else {
+                Files.copy(toInjectTemp.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+
+            System.gc(); // clean anything out.. I hope..
         }
-
-        // ready artifacts
-        File output = getFile();
-        File toObfTemp = Files.createTempFile(caller.getTemporaryDir().toPath(), "toObf", ".jar").toFile();
-        File toInjectTemp = Files.createTempFile(caller.getTemporaryDir().toPath(), "toInject", ".jar").toFile();
-        Files.copy(toObf.toPath(), toObfTemp.toPath(), StandardCopyOption.REPLACE_EXISTING);
-
-        // ready Srg
-        File srg = (File) (spec.srg == null ? defaultSrg : spec.srg);
-        boolean isTempSrg = false;
-        if (exc != null && srg != defaultSrg) // defualt SRG is already passed through this.
-        {
-            File tempSrg = Files.createTempFile(caller.getTemporaryDir().toPath(), "reobf", ".srg").toFile();
-            isTempSrg = true;
-
-            exc.buildSrg(srg, tempSrg);
-            srg = tempSrg;
-
-        }
-
-        // obfuscate!
-        if (caller.getUseRetroGuard())
-            applyRetroGuard(toObfTemp, toInjectTemp, srg, extraSrg, extraSrgFiles);
-        else
-            applySpecialSource(toObfTemp, toInjectTemp, srg, extraSrg, extraSrgFiles, copyEmptyDirectories);
-
-        // inject mcVersion!
-        if (caller.getMcVersion().startsWith("1.8")) {
-            new McVersionTransformer(toInjectTemp, output).transform(caller.getMcVersion());
-        } else {
-            Files.copy(toInjectTemp.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        }
-
-        // delete temporary files
-        toObfTemp.delete();
-        toInjectTemp.delete();
-        if (isTempSrg)
-            srg.delete();
-
-        System.gc(); // clean anything out.. I hope..
     }
 
     private void applySpecialSource(File input, File output, File srg, File extraSrg, FileCollection extraSrgFiles, boolean copyEmptyDirectories) throws IOException {
@@ -370,18 +365,15 @@ public class ObfArtifact implements PublishArtifact {
         JarRemapper remapper = new JarRemapper(null, mapping);
         remapper.setCopyEmptyDirectories(copyEmptyDirectories);
 
-        // load jar
-        Jar inputJar = Jar.init(input);
-
-        // ensure that inheritance provider is used
-        JointProvider inheritanceProviders = new JointProvider();
-        inheritanceProviders.add(new JarProvider(inputJar));
-        if (classpath != null)
-            inheritanceProviders.add(new ClassLoaderProvider(new URLClassLoader(toUrls(classpath))));
-        mapping.setFallbackInheritanceProvider(inheritanceProviders);
-
-        // remap jar
-        remapper.remapJar(inputJar, output);
+        try (Jar inputJar = Jar.init(input);
+             URLClassLoader loader = classpath == null ? null : new URLClassLoader(toUrls(classpath))) {
+            JointProvider inheritanceProviders = new JointProvider();
+            inheritanceProviders.add(new JarProvider(inputJar));
+            if (loader != null)
+                inheritanceProviders.add(new ClassLoaderProvider(loader));
+            mapping.setFallbackInheritanceProvider(inheritanceProviders);
+            remapper.remapJar(inputJar, output);
+        }
     }
 
     private void applyRetroGuard(File input, File output, File srg, File extraSrg, FileCollection extraSrgFiles) throws Exception {

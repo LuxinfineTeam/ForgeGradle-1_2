@@ -130,17 +130,24 @@ public class DeobfuscateJar extends CachedTask
             ats.add(getProject().file(obj).getCanonicalFile());
         }
 
-        // deobf
-        getLogger().lifecycle("Applying SpecialSource...");
-        deobfJar(getInJar(), tempObfJar, getSrg(), ats);
+        try
+        {
+            // deobf
+            getLogger().lifecycle("Applying SpecialSource...");
+            deobfJar(getInJar(), tempObfJar, getSrg(), ats);
 
-        File log = getLog();
-        if (log == null)
-            log = new File(getTemporaryDir(), "exceptor.log");
+            File log = getLog();
+            if (log == null)
+                log = new File(getTemporaryDir(), "exceptor.log");
 
-        // apply exceptor
-        getLogger().lifecycle("Applying Exceptor...");
-        applyExceptor(tempObfJar, out, getExceptorCfg(), log, ats);
+            // apply exceptor
+            getLogger().lifecycle("Applying Exceptor...");
+            applyExceptor(tempObfJar, out, getExceptorCfg(), log, ats);
+        }
+        finally
+        {
+            java.nio.file.Files.deleteIfExists(tempObfJar.toPath());
+        }
     }
 
     private void deobfJar(File inJar, File outJar, File srg, Collection<File> ats) throws IOException

@@ -1,5 +1,6 @@
 package net.minecraftforge.gradle.tasks.user.reobf;
 
+import net.minecraftforge.gradle.TemporaryFiles;
 import com.google.common.base.Throwables;
 import groovy.lang.Closure;
 import net.minecraftforge.gradle.FileUtils;
@@ -271,42 +272,40 @@ public class ReobfTask extends DefaultTask {
      */
     @TaskAction
     public void doTask() throws Exception {
-        // do stuff.
-        ReobfExceptor exc = null;
-        File srg = Files.createTempFile(getTemporaryDir().toPath(), "reobf-default", ".srg").toFile();
-        File extraSrg = Files.createTempFile(getTemporaryDir().toPath(), "reobf-extra", ".srg").toFile();
+        try (TemporaryFiles scratch = new TemporaryFiles(getTemporaryDir())) {
+            // do stuff.
+            ReobfExceptor exc = null;
+            File srg = scratch.create("reobf-default", ".srg");
+            File extraSrg = scratch.create("reobf-extra", ".srg");
 
-        UserExtension ext = (UserExtension) extensions.getByName(Constants.EXT_NAME_MC);
+            UserExtension ext = (UserExtension) extensions.getByName(Constants.EXT_NAME_MC);
 
-        if (ext.isDecomp()) {
-            exc = getExceptor();
-            exc.buildSrg(getSrg(), srg);
-        } else
-            Files.copy(getSrg().toPath(), srg.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            if (ext.isDecomp()) {
+                exc = getExceptor();
+                exc.buildSrg(getSrg(), srg);
+            } else
+                Files.copy(getSrg().toPath(), srg.toPath(), StandardCopyOption.REPLACE_EXISTING);
 
-        // generate extraSrg
-        {
-            if (!extraSrg.exists()) {
-                extraSrg.getParentFile().mkdirs();
-                extraSrg.createNewFile();
+            // generate extraSrg
+            {
+                if (!extraSrg.exists()) {
+                    extraSrg.getParentFile().mkdirs();
+                    extraSrg.createNewFile();
+                }
+
+                BufferedWriter writer = Files.newBufferedWriter(extraSrg.toPath());
+                for (String line : getExtraSrg()) {
+                    writer.write(line);
+                    writer.newLine();
+                }
+
+                writer.flush();
+                writer.close();
             }
 
-            BufferedWriter writer = Files.newBufferedWriter(extraSrg.toPath());
-            for (String line : getExtraSrg()) {
-                writer.write(line);
-                writer.newLine();
-            }
-
-            writer.flush();
-            writer.close();
+            for (ObfArtifact obf : getObfuscated())
+                obf.generate(exc, srg, extraSrg, getExtraSrgFiles(), getCopyEmptyDirectories());
         }
-
-        for (ObfArtifact obf : getObfuscated())
-            obf.generate(exc, srg, extraSrg, getExtraSrgFiles(), getCopyEmptyDirectories());
-
-        // cleanup
-        srg.delete();
-        extraSrg.delete();
     }
 
     private ReobfExceptor getExceptor() throws IOException {

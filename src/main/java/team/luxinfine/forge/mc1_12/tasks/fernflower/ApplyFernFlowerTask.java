@@ -110,9 +110,15 @@ public class ApplyFernFlowerTask extends CachedTask {
 
         FernFlowerSettings settings = new FernFlowerSettings(tempDir, in, tempJar, Constants.getTaskLogFile(getProject(), getName() + ".log"), classpath.getFiles(), mapOptions);
 
-        runFernFlower(settings, executable);
-
-        Constants.copyFile(tempJar, out);
+        try
+        {
+            runFernFlower(settings, executable);
+            Constants.copyFile(tempJar, out);
+        }
+        finally
+        {
+            java.nio.file.Files.deleteIfExists(tempJar.toPath());
+        }
     }
 
     private void runFernFlower(FernFlowerSettings settings, File executable) throws IOException
