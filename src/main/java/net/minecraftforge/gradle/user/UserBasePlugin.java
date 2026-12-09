@@ -1252,7 +1252,6 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
                         .filter(entry -> !entry.getName().startsWith("team/luxinfine/forge/"))
                         .filter(entry -> !entry.getName().startsWith("forge112/"))
                         .filter(entry -> !entry.getName().startsWith("META-INF/forge112/"))
-                        .filter(entry -> !entry.getName().startsWith("edu/sc/seis/launch4j/"))
                         .filter(entry -> !entry.getName().equals("META-INF/gradle-plugins/team.luxinfine.forge.properties"))
                         .sorted(Comparator.comparing(ZipEntry::getName)).iterator();
                 while (entries.hasNext()) {
