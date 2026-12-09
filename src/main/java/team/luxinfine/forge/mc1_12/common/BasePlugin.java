@@ -40,6 +40,7 @@ import team.luxinfine.forge.mc1_12.util.ReflectionUtil;
 import team.luxinfine.forge.mc1_12.util.json.version.ManifestVersion;
 import org.gradle.api.Action;
 import org.gradle.api.DefaultTask;
+import org.gradle.api.GradleException;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
@@ -720,7 +721,7 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
                 con.setRequestProperty("User-Agent", USER_AGENT);
                 con.setIfModifiedSince(cache.lastModified());
 
-                if (!Strings.isNullOrEmpty(etag))
+                if (cache.isFile() && !Strings.isNullOrEmpty(etag))
                 {
                     con.setRequestProperty("If-None-Match", etag);
                 }
@@ -797,21 +798,36 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
         if (!file.exists())
             return null;
 
-        Version version = null;
-
-        if (version == null)
+        try
         {
-            try
-            {
-                version = JsonFactory.loadVersion(file, delayedString(REPLACE_MC_VERSION).call(), inheritanceDirs);
-            }
-            catch (IOException e)
-            {
-                LOGGER.error("" + file + " could not be parsed");
-                throw new RuntimeException(e);
-            }
+            return configureMinecraftVersion(JsonFactory.loadVersion(file,
+                    delayedString(REPLACE_MC_VERSION).call(), inheritanceDirs));
         }
+        catch (IOException e)
+        {
+            throw new GradleException("Could not read Minecraft version metadata from " + file, e);
+        }
+    }
 
+    /** The inherited Mojang descriptor must be available before registering Forge's dependencies. */
+    protected File prepareVanillaVersionMetadata()
+    {
+        File descriptor = delayedFile(JSON_VERSION).call();
+        if (descriptor.isFile()) return descriptor;
+
+        String version = getExtension().getVersion();
+        if (project.getGradle().getStartParameter().isOffline())
+            throw new GradleException("Minecraft " + version + " version metadata is not cached; run setup once without --offline.");
+
+        ManifestVersion entry = mcManifest.get(version);
+        if (entry == null) throw new GradleException("Minecraft " + version + " is not in the Mojang version manifest.");
+        // Refresh the cache using the same download path as the other configuration-time manifests.
+        getWithEtag(entry.url, descriptor, new File(descriptor.getPath() + ".etag"));
+        return descriptor;
+    }
+
+    protected Version configureMinecraftVersion(Version version)
+    {
         // apply the dep info.
         DependencyHandler handler = project.getDependencies();
 

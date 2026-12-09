@@ -31,6 +31,7 @@ import net.minecraftforge.gradle.json.MCInjectorStruct;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileReader;
+import java.io.Reader;
 import java.io.IOException;
 import java.util.*;
 import java.util.Map.Entry;
@@ -74,9 +75,16 @@ public class JsonFactory
 
     public static Version loadVersion(File json, String mcVersion, File... inheritanceDirs) throws JsonSyntaxException, JsonIOException, IOException
     {
-        FileReader reader = new FileReader(json);
+        try (FileReader reader = new FileReader(json))
+        {
+            return loadVersion(reader, mcVersion, inheritanceDirs);
+        }
+    }
+
+    /** Reads a descriptor directly from a userdev archive without extracting task outputs. */
+    public static Version loadVersion(Reader reader, String mcVersion, File... inheritanceDirs) throws IOException
+    {
         Version v = GSON.fromJson(reader, Version.class);
-        reader.close();
 
         if (!Strings.isNullOrEmpty(v.inheritsFrom))
         {

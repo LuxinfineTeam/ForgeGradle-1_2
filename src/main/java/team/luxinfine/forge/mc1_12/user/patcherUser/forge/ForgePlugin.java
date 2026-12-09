@@ -32,8 +32,11 @@ import static team.luxinfine.forge.mc1_12.user.UserConstants.TASK_REOBF;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.io.UncheckedIOException;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -43,6 +46,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import org.gradle.api.Action;
 import org.gradle.api.DefaultTask;
@@ -73,6 +78,7 @@ import net.minecraftforge.gradle.tasks.ApplyAccessTransformersToSourcesTask;
 import team.luxinfine.forge.mc1_12.util.caching.MavenForgeWorkspace;
 import team.luxinfine.forge.mc1_12.util.caching.MavenForgeWorkspace.Entry;
 import team.luxinfine.forge.mc1_12.util.caching.WorkspaceJarCache;
+import team.luxinfine.forge.mc1_12.util.json.JsonFactory;
 import team.luxinfine.forge.mc1_12.util.json.fgversion.FGVersion;
 import team.luxinfine.forge.mc1_12.util.json.fgversion.FGVersionWrapper;
 
@@ -184,6 +190,60 @@ public class ForgePlugin extends PatcherUserBasePlugin<ForgeExtension>
                 jarTask.getManifest().getAttributes().put("FMLCorePlugin", ext.getCoreMod());
             }
         }
+    }
+
+    @Override
+    protected boolean initializesUserdevDuringConfiguration()
+    {
+        return "1.12.2".equals(getExtension().getVersion());
+    }
+
+    @Override
+    protected void configureUserdevVersion()
+    {
+        if (!initializesUserdevDuringConfiguration())
+        {
+            super.configureUserdevVersion();
+            return;
+        }
+
+        // Register the complete classpath before Gradle wires the task graph. On a
+        // cold cache, waiting for extractUserdev leaves ForgeFlower without Guava
+        // and the other libraries needed to reproduce the sources the MCP patches use.
+        File extracted = delayedFile(JSON_USERDEV).call();
+        if (extracted.isFile())
+        {
+            parseAndStoreVersion(extracted, prepareVanillaVersionMetadata().getParentFile());
+            return;
+        }
+
+        // Queue this at the end of project evaluation: repository filters must be
+        // installed first, and resolving the archive still requires the project lock.
+        project.afterEvaluate(evaluated -> configureUserdevFromArchive());
+    }
+
+    private void configureUserdevFromArchive()
+    {
+        File vanilla = prepareVanillaVersionMetadata();
+        for (File archive : project.getConfigurations().getByName(CONFIG_USERDEV).getFiles())
+        {
+            try (ZipFile zip = new ZipFile(archive))
+            {
+                ZipEntry entry = zip.getEntry("dev.json");
+                if (entry == null) continue;
+                try (Reader reader = new InputStreamReader(zip.getInputStream(entry), StandardCharsets.UTF_8))
+                {
+                    configureMinecraftVersion(JsonFactory.loadVersion(reader, getExtension().getVersion(),
+                            vanilla.getParentFile()));
+                    return;
+                }
+            }
+            catch (IOException e)
+            {
+                throw new GradleException("Could not read Forge userdev metadata from " + archive, e);
+            }
+        }
+        throw new GradleException("Forge userdev does not contain dev.json for " + getApiVersion(getExtension()));
     }
 
     private void configureLayeredWorkspace(ForgeExtension ext)

@@ -84,7 +84,8 @@ public abstract class PatcherUserBasePlugin<T extends UserBaseExtension> extends
                 @Override
                 public Boolean call()
                 {
-                    parseAndStoreVersion(delayedFile(JSON_USERDEV).call(), delayedFile(DIR_JSONS).call());
+                    if (!initializesUserdevDuringConfiguration())
+                        parseAndStoreVersion(delayedFile(JSON_USERDEV).call(), delayedFile(DIR_JSONS).call());
                     return true;
                 }
             });
@@ -166,17 +167,6 @@ public abstract class PatcherUserBasePlugin<T extends UserBaseExtension> extends
         replacer.putReplacement(REPLACE_API_NAME, getApiName(ext));
         replacer.putReplacement(REPLACE_API_VERSION, getApiVersion(ext));
 
-        // read version file if exists
-        {
-            File jsonFile = delayedFile(JSON_USERDEV).call();
-            if (jsonFile.exists())
-            {
-                parseAndStoreVersion(jsonFile, delayedFile(DIR_JSONS).call());
-            }
-        }
-
-        super.afterEvaluate();
-
         // add userdev dep
         project.getDependencies().add(CONFIG_USERDEV, ImmutableMap.of(
                 "group", getApiGroup(ext),
@@ -185,6 +175,19 @@ public abstract class PatcherUserBasePlugin<T extends UserBaseExtension> extends
                 "classifier", getUserdevClassifier(ext),
                 "ext", getUserdevExtension(ext)
                 ));
+
+        configureUserdevVersion();
+        super.afterEvaluate();
+    }
+
+    protected boolean initializesUserdevDuringConfiguration()
+    {
+        return false;
+    }
+
+    protected void configureUserdevVersion()
+    {
+        parseAndStoreVersion(delayedFile(JSON_USERDEV).call(), delayedFile(DIR_JSONS).call());
     }
 
     @Override
