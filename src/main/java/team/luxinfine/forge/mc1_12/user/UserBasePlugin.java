@@ -20,6 +20,7 @@
  */
 package team.luxinfine.forge.mc1_12.user;
 
+import team.luxinfine.forge.UnsafeCompileClasspath;
 import static team.luxinfine.forge.mc1_12.common.Constants.*;
 import static team.luxinfine.forge.mc1_12.user.UserConstants.*;
 
@@ -521,6 +522,7 @@ public abstract class UserBasePlugin<T extends UserBaseExtension> extends BasePl
                 project.getConfigurations().getByName(CONFIG_MC),
                 project.getConfigurations().getByName(CONFIG_MC_DEPS),
                 project.getConfigurations().getByName(CONFIG_START)));
+        UnsafeCompileClasspath.configure(project, main);
         test.setCompileClasspath(project.files(test.getCompileClasspath(),
                 api.getOutput(),
                 project.getConfigurations().getByName(CONFIG_MC),

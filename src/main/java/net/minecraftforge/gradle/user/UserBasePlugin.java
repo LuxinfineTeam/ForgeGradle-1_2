@@ -1,5 +1,6 @@
 package net.minecraftforge.gradle.user;
 
+import team.luxinfine.forge.UnsafeCompileClasspath;
 import com.google.common.base.Strings;
 import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableMap;
@@ -420,6 +421,7 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
         JavaExtensionHelper.setTargetCompatibility(project, "1.8");
 
         main.setCompileClasspath(main.getCompileClasspath().plus(api.getOutput()));
+        UnsafeCompileClasspath.configure(project, main);
         test.setCompileClasspath(test.getCompileClasspath().plus(api.getOutput()));
 
         String upperConfigCompile = String.valueOf(CONFIG_COMPILE.charAt(0)).toUpperCase(Locale.ROOT) + CONFIG_COMPILE.substring(1);
