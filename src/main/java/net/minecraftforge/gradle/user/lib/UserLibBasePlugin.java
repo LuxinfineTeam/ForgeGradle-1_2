@@ -27,7 +27,7 @@ public abstract class UserLibBasePlugin extends UserBasePlugin<UserExtension> {
 
     @Override
     protected String getStartDir() {
-        return "{CACHE_DIR}/minecraft/net/minecraft_merged/" + actualApiName() + "Start";
+        return "{BUILD_DIR}/forge/start";
     }
 
     @Override

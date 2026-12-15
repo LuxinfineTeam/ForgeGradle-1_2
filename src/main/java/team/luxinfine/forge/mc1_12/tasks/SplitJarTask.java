@@ -20,6 +20,8 @@
  */
 package team.luxinfine.forge.mc1_12.tasks;
 
+import net.minecraftforge.gradle.AtomicCacheFile;
+
 import groovy.lang.Closure;
 
 import java.io.File;
@@ -71,17 +73,19 @@ public class SplitJarTask extends CachedTask implements PatternFilterable
     @TaskAction
     public void doTask() throws IOException
     {
-        // get the spec
+        try (AtomicCacheFile first = new AtomicCacheFile(getOutFirst());
+             AtomicCacheFile second = new AtomicCacheFile(getOutSecond()))
+        {
+            split(first.getPath().toFile(), second.getPath().toFile());
+            first.commit();
+            second.commit();
+        }
+    }
+
+    private void split(File out1, File out2) throws IOException
+    {
         final Spec<FileTreeElement> spec = pattern.getAsSpec();
-
         File input = getInJar();
-
-        File out1 = getOutFirst();
-        File out2 = getOutSecond();
-
-        out1.getParentFile().mkdirs();
-        out2.getParentFile().mkdirs();
-
         // begin reading jar
         try (JarOutputStream zout1 = new JarOutputStream(new FileOutputStream(out1));
              JarOutputStream zout2 = new JarOutputStream(new FileOutputStream(out2)))

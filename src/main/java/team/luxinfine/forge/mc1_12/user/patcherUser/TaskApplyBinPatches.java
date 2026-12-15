@@ -52,6 +52,7 @@ import org.gradle.api.tasks.TaskAction;
 import com.google.common.base.Joiner;
 import com.google.common.collect.Maps;
 import com.google.common.io.ByteStreams;
+import net.minecraftforge.gradle.AtomicCacheFile;
 import net.minecraftforge.gradle.tasks.user.BinaryPatchData;
 import com.nothome.delta.GDiffPatcher;
 
@@ -87,16 +88,20 @@ public class TaskApplyBinPatches extends CachedTask
     {
         setup();
 
-        if (getOutJar().exists())
+        try (AtomicCacheFile output = new AtomicCacheFile(getOutJar()))
         {
-            getOutJar().delete();
+            applyPatches(output.getPath().toFile());
+            output.commit();
         }
+    }
 
+    private void applyPatches(File output) throws IOException
+    {
         final HashSet<String> entries = new HashSet<String>();
 
         try (ZipFile in = new ZipFile(getInJar());
              ZipInputStream classesIn = new ZipInputStream(new FileInputStream(getClassJar()));
-             ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(getOutJar()))))
+             ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(output))))
         {
             // DO PATCHES
             log("Patching Class:");

@@ -1,5 +1,7 @@
 package net.minecraftforge.gradle.tasks.abstractutil;
 
+import net.minecraftforge.gradle.AtomicCacheFile;
+
 import net.minecraftforge.gradle.common.Constants;
 import net.minecraftforge.gradle.delayed.DelayedFile;
 import net.minecraftforge.gradle.delayed.DelayedString;
@@ -15,8 +17,6 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 
 @CacheableTask
 public class DownloadTask extends DefaultTask {
@@ -39,7 +39,9 @@ public class DownloadTask extends DefaultTask {
         connect.setInstanceFollowRedirects(true);
 
         try (InputStream inStream = connect.getInputStream()) {
-            Files.copy(inStream, output.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            AtomicCacheFile.copy(output, inStream);
+        } finally {
+            connect.disconnect();
         }
 
         getLogger().info("Download complete");

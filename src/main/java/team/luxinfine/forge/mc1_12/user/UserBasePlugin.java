@@ -659,6 +659,26 @@ public abstract class UserBasePlugin<T extends UserBaseExtension> extends BasePl
         javaSourceSet.whenObjectAdded(action);
     }
 
+    private final Map<File, Task> dependencyRemaps = new HashMap<>();
+    private final Map<File, File> remapInputs = new HashMap<>();
+
+    private Task existingRemap(File output, File input)
+    {
+        Task task = dependencyRemaps.get(output);
+        if (task != null && !input.equals(remapInputs.get(output)))
+        {
+            throw new GradleConfigurationException("Conflicting artifacts for " + output + ": "
+                    + remapInputs.get(output) + " and " + input);
+        }
+        return task;
+    }
+
+    private void recordRemap(File output, File input, Task task)
+    {
+        dependencyRemaps.put(output, task);
+        remapInputs.put(output, input);
+    }
+
     protected final void doDevTimeDeobf()
     {
         final Task compileDummy = getDummyDep(CONFIG_COMPILE, delayedFile(DIR_DEOBF_DEPS + "/compileDummy.jar"), TASK_DD_COMPILE);
@@ -713,15 +733,24 @@ public abstract class UserBasePlugin<T extends UserBaseExtension> extends BasePl
             // Add artifacts that will be remapped to get their sources
             idMap.put(artifact.getId().getComponentIdentifier(), module);
 
-            TaskSingleDeobfBin deobf = makeTask(config.getName() + "DeobfDepTask" + (taskId++), TaskSingleDeobfBin.class);
-            deobf.setInJar(artifact.getFile());
-            deobf.setOutJar(getFile(DIR_DEOBF_DEPS, group, module.getName(), module.getVersion(), null));
-            deobf.setFieldCsv(delayedFile(CSV_FIELD));
-            deobf.setMethodCsv(delayedFile(CSV_METHOD));
-            deobf.dependsOn(TASK_EXTRACT_MAPPINGS);
+            File input = artifact.getFile();
+            File output = getFile(DIR_DEOBF_DEPS, group, module.getName(), module.getVersion(), artifact.getClassifier()).call();
+            Task deobf = existingRemap(output, input);
+            if (deobf == null)
+            {
+                TaskSingleDeobfBin remap = makeTask(config.getName() + "DeobfDepTask" + (taskId++), TaskSingleDeobfBin.class);
+                remap.setInJar(input);
+                remap.setOutJar(output);
+                remap.setFieldCsv(delayedFile(CSV_FIELD));
+                remap.setMethodCsv(delayedFile(CSV_METHOD));
+                remap.dependsOn(TASK_EXTRACT_MAPPINGS);
+                recordRemap(output, input, remap);
+                deobf = remap;
+            }
             dummyTask.dependsOn(deobf);
 
-            project.getDependencies().add(resolvedConfig, group + ":" + module.getName() + ":" + module.getVersion());
+            project.getDependencies().add(resolvedConfig, group + ":" + module.getName() + ":" + module.getVersion()
+                    + (Strings.isNullOrEmpty(artifact.getClassifier()) ? "" : ":" + artifact.getClassifier()));
         }
 
         for (DependencyResult depResult : config.getIncoming().getResolutionResult().getAllDependencies())
@@ -741,21 +770,29 @@ public abstract class UserBasePlugin<T extends UserBaseExtension> extends BasePl
 
             for (ArtifactResult art : comp.getArtifacts(SourcesArtifact.class))
             {
-                // there can only be One!
-                RemapSources remap = makeTask(config.getName() + "RemapDepSourcesTask" + (taskId++), RemapSources.class);
-                remap.setInJar(((ResolvedArtifactResult) art).getFile());
-                remap.setOutJar(getFile(DIR_DEOBF_DEPS, group, module.getName(), module.getVersion(), "sources"));
-                remap.setFieldsCsv(delayedFile(CSV_FIELD));
-                remap.setMethodsCsv(delayedFile(CSV_METHOD));
-                remap.setParamsCsv(delayedFile(CSV_PARAM));
-                remap.dependsOn(TASK_EXTRACT_MAPPINGS);
+                if (!(art instanceof ResolvedArtifactResult)) continue;
+                File input = ((ResolvedArtifactResult) art).getFile();
+                File output = getFile(DIR_DEOBF_DEPS, group, module.getName(), module.getVersion(), "sources").call();
+                Task remap = existingRemap(output, input);
+                if (remap == null)
+                {
+                    RemapSources sources = makeTask(config.getName() + "RemapDepSourcesTask" + (taskId++), RemapSources.class);
+                    sources.setInJar(input);
+                    sources.setOutJar(output);
+                    sources.setFieldsCsv(delayedFile(CSV_FIELD));
+                    sources.setMethodsCsv(delayedFile(CSV_METHOD));
+                    sources.setParamsCsv(delayedFile(CSV_PARAM));
+                    sources.dependsOn(TASK_EXTRACT_MAPPINGS);
+                    recordRemap(output, input, sources);
+                    remap = sources;
+                }
                 dummyTask.dependsOn(remap);
                 break;
             }
         }
     }
 
-    private Object getFile(String baseDir, String group, String name, String version, String classifier)
+    private DelayedFile getFile(String baseDir, String group, String name, String version, String classifier)
     {
         return delayedFile(
         baseDir + "/" + group.replace('.', '/') + "/" + name + "/" + version + "/" +

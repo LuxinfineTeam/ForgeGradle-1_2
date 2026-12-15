@@ -1,5 +1,9 @@
 package net.minecraftforge.gradle.common;
 
+import net.minecraftforge.gradle.AtomicCacheFile;
+
+import net.minecraftforge.gradle.SharedMinecraftCache;
+
 import team.luxinfine.forge.MinecraftDsl;
 
 import com.google.common.base.Strings;
@@ -92,6 +96,8 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
             project.getLogger().error("Build path has !, This will screw over a lot of java things as ! is used to denote archive paths, REMOVE IT if you want to continue");
             throw new RuntimeException("Build path contains !");
         }
+
+        SharedMinecraftCache.protect(project);
 
         // extension objects
         extension = project.getExtensions().create(MinecraftDsl.backendExtensionName(project, Constants.EXT_NAME_MC), getExtensionClass(), this);
@@ -500,7 +506,7 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
             con.setInstanceFollowRedirects(true);
             con.setRequestProperty("User-Agent", Constants.USER_AGENT);
 
-            if (!Strings.isNullOrEmpty(etag)) {
+            if (cache.isFile() && !Strings.isNullOrEmpty(etag)) {
                 con.setRequestProperty("If-None-Match", etag);
             }
 
@@ -512,20 +518,21 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
                 FileUtils.updateDate(cache); // touch it to update last-modified time
                 out = new String(Files.readAllBytes(cache.toPath()), StandardCharsets.UTF_8);
             } else if (con.getResponseCode() == 200) {
-                InputStream stream = con.getInputStream();
-                byte[] data = ByteStreams.toByteArray(stream);
-                Files.write(cache.toPath(), data);
-                stream.close();
+                byte[] data;
+                try (InputStream stream = con.getInputStream()) {
+                    data = ByteStreams.toByteArray(stream);
+                }
+                AtomicCacheFile.write(cache, data);
 
                 // write etag
                 etag = con.getHeaderField("ETag");
                 if (Strings.isNullOrEmpty(etag)) {
-                    FileUtils.updateDate(etagFile);
+                    Files.deleteIfExists(etagFile.toPath());
                 } else {
-                    Files.write(etagFile.toPath(), etag.getBytes(StandardCharsets.UTF_8));
+                    AtomicCacheFile.write(etagFile, etag.getBytes(StandardCharsets.UTF_8));
                 }
 
-                out = new String(data);
+                out = new String(data, StandardCharsets.UTF_8);
             } else {
                 project.getLogger().error("Etag download for " + strUrl + " failed with code " + con.getResponseCode());
             }

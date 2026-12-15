@@ -1,6 +1,7 @@
 package net.minecraftforge.gradle.tasks;
 
-import com.google.common.io.ByteStreams;
+import net.minecraftforge.gradle.AtomicCacheFile;
+
 import net.minecraftforge.gradle.FileUtils;
 import net.minecraftforge.gradle.StringUtils;
 import net.minecraftforge.gradle.common.Constants;
@@ -17,7 +18,6 @@ import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.nio.file.Files;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -54,7 +54,7 @@ public class ObtainFernFlowerTask extends DefaultTask {
             if (StringUtils.lower(entry.getName()).endsWith("fernflower.jar")) {
                 ff.getParentFile().mkdirs();
                 FileUtils.updateDate(ff);
-                Files.write(ff.toPath(), ByteStreams.toByteArray(zin));
+                AtomicCacheFile.copy(ff, zin);
             }
         }
 

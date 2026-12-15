@@ -20,7 +20,7 @@
  */
 package net.minecraftforge.gradle.tasks.abstractutil;
 
-import com.google.common.io.ByteStreams;
+import net.minecraftforge.gradle.AtomicCacheFile;
 
 import java.io.File;
 import java.io.IOException;
@@ -44,12 +44,14 @@ public final class EtagDownload {
             int status = connection.getResponseCode();
             if (status == HttpURLConnection.HTTP_OK) {
                 try (InputStream stream = connection.getInputStream()) {
-                    Files.write(file.toPath(), ByteStreams.toByteArray(stream));
+                    AtomicCacheFile.copy(file, stream);
                 }
                 String nextEtag = connection.getHeaderField("ETag");
-                if (nextEtag != null && !nextEtag.isEmpty()) {
-                    Path sidecar = file.toPath().resolveSibling(file.getName() + ".etag");
-                    Files.write(sidecar, nextEtag.getBytes(StandardCharsets.UTF_8));
+                Path sidecar = file.toPath().resolveSibling(file.getName() + ".etag");
+                if (nextEtag == null || nextEtag.isEmpty()) {
+                    Files.deleteIfExists(sidecar);
+                } else {
+                    AtomicCacheFile.write(sidecar.toFile(), nextEtag.getBytes(StandardCharsets.UTF_8));
                 }
             }
             return status;

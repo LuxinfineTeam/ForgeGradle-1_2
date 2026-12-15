@@ -20,6 +20,8 @@
  */
 package team.luxinfine.forge.mc1_12.tasks;
 
+import net.minecraftforge.gradle.AtomicCacheFile;
+
 import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -89,7 +91,11 @@ public class MergeJars extends CachedTask
     @TaskAction
     public void doTask() throws IOException
     {
-        processJar(getClient(), getServer(), getOutJar());
+        try (AtomicCacheFile output = new AtomicCacheFile(getOutJar()))
+        {
+            processJar(getClient(), getServer(), output.getPath().toFile());
+            output.commit();
+        }
     }
 
     private void processJar(File clientInFile, File serverInFile, File outFile) throws IOException

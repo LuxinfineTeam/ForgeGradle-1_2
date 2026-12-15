@@ -20,18 +20,21 @@
  */
 package team.luxinfine.forge.mc1_12.tasks;
 
+import net.minecraftforge.gradle.AtomicCacheFile;
+
 import groovy.lang.Closure;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URL;
-import java.nio.channels.Channels;
-import java.nio.channels.FileChannel;
-import java.nio.channels.ReadableByteChannel;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map.Entry;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -85,24 +88,53 @@ public class DownloadAssetsTask extends DefaultTask
             virtualRoot.mkdirs();
         }
 
-        // make thread pool
-        ThreadPoolExecutor executor = (ThreadPoolExecutor) Executors.newFixedThreadPool(Math.min(8, Runtime.getRuntime().availableProcessors() * 2));
-
-        for (Entry<String, AssetEntry> e : index.objects.entrySet())
+        ThreadPoolExecutor executor = (ThreadPoolExecutor) Executors.newFixedThreadPool(
+                Math.min(8, Runtime.getRuntime().availableProcessors() * 2));
+        List<Future<Boolean>> jobs = new ArrayList<>();
+        try
         {
-            Asset asset = new Asset(e.getKey(), e.getValue().hash, e.getValue().size);
-            executor.submit(new GetAssetTask(asset, outDir, minecraftDir, virtualRoot));
+            for (Entry<String, AssetEntry> e : index.objects.entrySet())
+            {
+                Asset asset = new Asset(e.getKey(), e.getValue().hash, e.getValue().size);
+                jobs.add(executor.submit(new GetAssetTask(asset, outDir, minecraftDir, virtualRoot)));
+            }
+            executor.shutdown();
+
+            while (!executor.awaitTermination(1, TimeUnit.SECONDS))
+            {
+                getLogger().lifecycle("Current status: {}/{}", executor.getCompletedTaskCount(), jobs.size());
+            }
+            int failures = 0;
+            for (Future<Boolean> job : jobs)
+            {
+                if (!job.get()) failures++;
+            }
+            if (failures != 0) throw new IOException("Failed to download " + failures + " Minecraft assets");
         }
-
-        executor.shutdown(); // complete all the tasks then shutdown.
-
-        int max = (int) executor.getTaskCount(); // its gonna be somewhere around 600-700 I think
-
-        // as long as the excutor isnt dead yet.
-        while (!executor.awaitTermination(1, TimeUnit.SECONDS))
+        catch (ExecutionException e)
         {
-            int done = (int) executor.getCompletedTaskCount();
-            getLogger().lifecycle("Current status: {}/{}   {}%", done, max, (int) ((double) done / max * 100));
+            throw new IOException("Could not download Minecraft assets", e.getCause());
+        }
+        finally
+        {
+            // Do not allow workers to keep writing after the task releases the cache.
+            if (!executor.isTerminated())
+            {
+                executor.shutdownNow();
+                boolean interrupted = Thread.interrupted();
+                while (!executor.isTerminated())
+                {
+                    try
+                    {
+                        executor.awaitTermination(1, TimeUnit.SECONDS);
+                    }
+                    catch (InterruptedException e)
+                    {
+                        interrupted = true;
+                    }
+                }
+                if (interrupted) Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -158,6 +190,14 @@ public class DownloadAssetsTask extends DefaultTask
         return false;
     }
 
+    private static InputStream openAsset(Asset asset) throws IOException
+    {
+        java.net.URLConnection connection = new URL(Constants.URL_ASSETS + "/" + asset.path).openConnection();
+        connection.setConnectTimeout(15000);
+        connection.setReadTimeout(30000);
+        return connection.getInputStream();
+    }
+
     private static class GetAssetTask implements Callable<Boolean>
     {
         private static final Logger LOGGER = LoggerFactory.getLogger(GetAssetTask.class);
@@ -175,7 +215,7 @@ public class DownloadAssetsTask extends DefaultTask
         @Override
         public Boolean call()
         {
-            for (int tryNum = 1; tryNum < MAX_TRIES + 1; tryNum++)
+            for (int tryNum = 1; tryNum <= MAX_TRIES && !Thread.currentThread().isInterrupted(); tryNum++)
             {
                 try
                 {
@@ -183,34 +223,13 @@ public class DownloadAssetsTask extends DefaultTask
 
                     if (checkFileCorrupt(file, asset.size, asset.hash))
                     {
-                        file.delete();
-                    }
-
-                    // if it exists, its good, so we dont do this stuff...
-                    if (!file.exists())
-                    {
-                        file.getParentFile().mkdirs();
-                        File localMc = new File(minecraftDir, asset.path);
-
-                        if (checkFileCorrupt(localMc, asset.size, asset.hash))
+                        File local = new File(minecraftDir, asset.path);
+                        try (InputStream input = checkFileCorrupt(local, asset.size, asset.hash)
+                                ? openAsset(asset) : java.nio.file.Files.newInputStream(local.toPath()))
                         {
-                            // download
-                            try (ReadableByteChannel channel = Channels.newChannel(new URL(Constants.URL_ASSETS + "/" + asset.path).openStream());
-                                 FileOutputStream fout = new FileOutputStream(file);
-                                 FileChannel fileChannel = fout.getChannel())
-                            {
-                                fileChannel.transferFrom(channel, 0, asset.size);
-                            }
+                            AtomicCacheFile.copySha1(file, input, asset.size, asset.hash);
                         }
-                        else
-                        {
-                            // copy from MC
-                            Constants.copyFile(localMc, file, asset.size);
-                        }
-                        if (checkFileCorrupt(file, asset.size, asset.hash))
-                            throw new IOException("Incomplete or corrupt asset " + asset.name);
                     }
-
 
                     if (virtualRoot != null)
                     {
@@ -218,8 +237,10 @@ public class DownloadAssetsTask extends DefaultTask
 
                         if (checkFileCorrupt(virtual, asset.size, asset.hash))
                         {
-                            virtual.delete();
-                            Constants.copyFile(file, virtual);
+                            try (InputStream input = java.nio.file.Files.newInputStream(file.toPath()))
+                            {
+                                AtomicCacheFile.copy(virtual, input);
+                            }
                         }
                     }
 

@@ -20,6 +20,8 @@
  */
 package team.luxinfine.forge.mc1_12.user.patcherUser;
 
+import static team.luxinfine.forge.mc1_12.common.Constants.REPLACE_BUILD_DIR;
+
 import static team.luxinfine.forge.mc1_12.common.Constants.DIR_JSONS;
 import static team.luxinfine.forge.mc1_12.common.Constants.JAR_MERGED;
 import static team.luxinfine.forge.mc1_12.common.Constants.MCP_INJECT;
@@ -214,7 +216,7 @@ public abstract class PatcherUserBasePlugin<T extends UserBaseExtension> extends
     @Override
     protected Object getStartDir()
     {
-        return delayedFile(DIR_API_BASE + "/start");
+        return delayedFile(REPLACE_BUILD_DIR + "/forge/start");
     }
 
     public abstract String getApiGroup(T ext);

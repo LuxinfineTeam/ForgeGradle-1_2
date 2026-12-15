@@ -20,7 +20,11 @@
  */
 package team.luxinfine.forge.mc1_12.util;
 
+import net.minecraftforge.gradle.AtomicCacheFile;
+
 import java.io.File;
+import java.io.UncheckedIOException;
+import java.io.IOException;
 
 import org.gradle.api.file.FileTreeElement;
 import org.gradle.api.file.FileVisitDetails;
@@ -59,7 +63,14 @@ public class ExtractionVisitor implements FileVisitor
         }
 
         File out = new File(outputDir, details.getPath());
-        out.getParentFile().mkdirs();
-        details.copyTo(out);
+        try (AtomicCacheFile item = new AtomicCacheFile(out))
+        {
+            details.copyTo(item.getPath().toFile());
+            item.commit();
+        }
+        catch (IOException e)
+        {
+            throw new UncheckedIOException("Could not extract " + out, e);
+        }
     }
 }

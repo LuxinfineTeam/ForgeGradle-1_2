@@ -113,7 +113,7 @@ public abstract class UserVanillaBasePlugin<T extends UserBaseExtension> extends
     @Override
     protected Object getStartDir()
     {
-        return delayedFile(REPLACE_CACHE_DIR + "/net/minecraft/" + getJarName() + "/" + REPLACE_MC_VERSION + "/start");
+        return delayedFile(REPLACE_BUILD_DIR + "/forge/start");
     }
 
     @Override

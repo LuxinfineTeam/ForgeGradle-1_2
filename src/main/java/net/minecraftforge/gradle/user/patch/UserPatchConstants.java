@@ -19,5 +19,5 @@ public class UserPatchConstants {
     static final String FML_PATCHES_ZIP = "{USER_DEV}/fmlpatches.zip";
     static final String FORGE_PATCHES_ZIP = "{USER_DEV}/forgepatches.zip";
 
-    static final String START_DIR = "{API_CACHE_DIR}/start";
+    static final String START_DIR = "{BUILD_DIR}/forge/start";
 }

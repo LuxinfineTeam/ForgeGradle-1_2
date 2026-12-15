@@ -20,11 +20,12 @@
  */
 package net.minecraftforge.gradle.tasks;
 
+import net.minecraftforge.gradle.AtomicCacheFile;
+
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -37,30 +38,41 @@ public final class SrgMappingWriter {
                                  Function<M, String> methodName, Map<String, String> fieldNames,
                                  Map<String, String> methodNames, File notchToSrgFile, File notchToMcpFile,
                                  File srgToMcpFile, File mcpToSrgFile, File mcpToNotchFile) throws IOException {
-        try (BufferedWriter notchToSrg = open(notchToSrgFile);
-             BufferedWriter notchToMcp = open(notchToMcpFile);
-             BufferedWriter srgToMcp = open(srgToMcpFile);
-             BufferedWriter mcpToSrg = open(mcpToSrgFile);
-             BufferedWriter mcpToNotch = open(mcpToNotchFile)) {
-            for (Map.Entry<String, String> entry : packages.entrySet()) {
-                line(notchToSrg, "PK: ", entry.getKey(), entry.getValue());
-                line(notchToMcp, "PK: ", entry.getKey(), entry.getValue());
-                line(mcpToNotch, "PK: ", entry.getValue(), entry.getKey());
+        try (AtomicCacheFile notchToSrgOutput = new AtomicCacheFile(notchToSrgFile);
+             AtomicCacheFile notchToMcpOutput = new AtomicCacheFile(notchToMcpFile);
+             AtomicCacheFile srgToMcpOutput = new AtomicCacheFile(srgToMcpFile);
+             AtomicCacheFile mcpToSrgOutput = new AtomicCacheFile(mcpToSrgFile);
+             AtomicCacheFile mcpToNotchOutput = new AtomicCacheFile(mcpToNotchFile)) {
+            try (BufferedWriter notchToSrg = Files.newBufferedWriter(notchToSrgOutput.getPath());
+                 BufferedWriter notchToMcp = Files.newBufferedWriter(notchToMcpOutput.getPath());
+                 BufferedWriter srgToMcp = Files.newBufferedWriter(srgToMcpOutput.getPath());
+                 BufferedWriter mcpToSrg = Files.newBufferedWriter(mcpToSrgOutput.getPath());
+                 BufferedWriter mcpToNotch = Files.newBufferedWriter(mcpToNotchOutput.getPath())) {
+                for (Map.Entry<String, String> entry : packages.entrySet()) {
+                    line(notchToSrg, "PK: ", entry.getKey(), entry.getValue());
+                    line(notchToMcp, "PK: ", entry.getKey(), entry.getValue());
+                    line(mcpToNotch, "PK: ", entry.getValue(), entry.getKey());
+                }
+                for (Map.Entry<String, String> entry : classes.entrySet()) {
+                    mappings("CL: ", entry.getKey(), entry.getValue(), entry.getValue(),
+                            notchToSrg, notchToMcp, srgToMcp, mcpToSrg, mcpToNotch);
+                }
+                for (Map.Entry<String, String> entry : fields.entrySet()) {
+                    String srg = entry.getValue();
+                    mappings("FD: ", entry.getKey(), srg, rename(srg, srg, fieldNames),
+                            notchToSrg, notchToMcp, srgToMcp, mcpToSrg, mcpToNotch);
+                }
+                for (Map.Entry<M, M> entry : methods.entrySet()) {
+                    String srg = entry.getValue().toString();
+                    mappings("MD: ", entry.getKey().toString(), srg, rename(srg, methodName.apply(entry.getValue()), methodNames),
+                            notchToSrg, notchToMcp, srgToMcp, mcpToSrg, mcpToNotch);
+                }
             }
-            for (Map.Entry<String, String> entry : classes.entrySet()) {
-                mappings("CL: ", entry.getKey(), entry.getValue(), entry.getValue(),
-                        notchToSrg, notchToMcp, srgToMcp, mcpToSrg, mcpToNotch);
-            }
-            for (Map.Entry<String, String> entry : fields.entrySet()) {
-                String srg = entry.getValue();
-                mappings("FD: ", entry.getKey(), srg, rename(srg, srg, fieldNames),
-                        notchToSrg, notchToMcp, srgToMcp, mcpToSrg, mcpToNotch);
-            }
-            for (Map.Entry<M, M> entry : methods.entrySet()) {
-                String srg = entry.getValue().toString();
-                mappings("MD: ", entry.getKey().toString(), srg, rename(srg, methodName.apply(entry.getValue()), methodNames),
-                        notchToSrg, notchToMcp, srgToMcp, mcpToSrg, mcpToNotch);
-            }
+            notchToSrgOutput.commit();
+            notchToMcpOutput.commit();
+            srgToMcpOutput.commit();
+            mcpToSrgOutput.commit();
+            mcpToNotchOutput.commit();
         }
     }
 
@@ -68,12 +80,6 @@ public final class SrgMappingWriter {
         String name = qualifiedName.substring(qualifiedName.lastIndexOf('/') + 1);
         // Keep the historical replacement, including any occurrence in the descriptor.
         return names.containsKey(name) ? mapping.replace(name, names.get(name)) : mapping;
-    }
-
-    private static BufferedWriter open(File file) throws IOException {
-        Path path = file.toPath();
-        Files.createDirectories(path.toAbsolutePath().getParent());
-        return Files.newBufferedWriter(path);
     }
 
     private static void mappings(String prefix, String notch, String srg, String mcp,

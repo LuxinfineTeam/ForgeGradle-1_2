@@ -20,6 +20,8 @@
  */
 package team.luxinfine.forge.mc1_12.util.caching;
 
+import net.minecraftforge.gradle.AtomicCacheFile;
+
 import java.io.File;
 import java.util.List;
 
@@ -29,7 +31,6 @@ import team.luxinfine.forge.mc1_12.util.ThrowableUtil;
 import org.gradle.api.Action;
 import org.gradle.api.Task;
 
-import com.google.common.io.Files;
 
 public class WriteCacheAction implements Action<Task>
 {
@@ -59,7 +60,7 @@ public class WriteCacheAction implements Action<Task>
             if (outFile.exists())
             {
                 File hashFile = CacheUtil.getHashFile(outFile);
-                Files.write(CacheUtil.getHashes(annot, inputs, task), hashFile, Constants.CHARSET);
+                AtomicCacheFile.write(hashFile, CacheUtil.getHashes(annot, inputs, task).getBytes(Constants.CHARSET));
             }
         }
         // error? spit it and do the task.

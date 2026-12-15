@@ -20,6 +20,10 @@
  */
 package team.luxinfine.forge.mc1_12.common;
 
+import net.minecraftforge.gradle.AtomicCacheFile;
+
+import net.minecraftforge.gradle.SharedMinecraftCache;
+
 import team.luxinfine.forge.MinecraftDsl;
 
 import static team.luxinfine.forge.mc1_12.common.Constants.*;
@@ -139,6 +143,8 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
             LOGGER.error("Build path has !, This will screw over a lot of java things as ! is used to denote archive paths, REMOVE IT if you want to continue");
             throw new RuntimeException("Build path contains !");
         }
+
+        SharedMinecraftCache.protect(project);
 
         // set the obvious replacements
         replacer.putReplacement(REPLACE_CACHE_DIR, cacheFile("").getAbsolutePath());
@@ -741,20 +747,20 @@ public abstract class BasePlugin<K extends BaseExtension> implements Plugin<Proj
                     {
                         data = ByteStreams.toByteArray(stream);
                     }
-                    Files.write(data, cache);
+                    AtomicCacheFile.write(cache, data);
 
                     // write etag
                     etag = con.getHeaderField("ETag");
                     if (Strings.isNullOrEmpty(etag))
                     {
-                        Files.touch(etagFile);
+                        java.nio.file.Files.deleteIfExists(etagFile.toPath());
                     }
                     else
                     {
-                        Files.write(etag, etagFile, Charsets.UTF_8);
+                        AtomicCacheFile.write(etagFile, etag.getBytes(Charsets.UTF_8));
                     }
 
-                    return new String(data);
+                    return new String(data, Charsets.UTF_8);
                 }
                 else
                 {

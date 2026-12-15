@@ -1,5 +1,7 @@
 package net.minecraftforge.gradle.tasks.abstractutil;
 
+import net.minecraftforge.gradle.AtomicCacheFile;
+
 import groovy.lang.Closure;
 import net.minecraftforge.gradle.FileUtils;
 import net.minecraftforge.gradle.common.Constants;
@@ -140,7 +142,7 @@ public abstract class CachedTask extends DefaultTask {
                     File outFile = getProject().file(annot.getValue(task));
                     if (outFile.exists()) {
                         File hashFile = getHashFile(outFile);
-                        Files.write(hashFile.toPath(), getHashes(annot, inputList, task).getBytes(Charset.defaultCharset()));
+                        AtomicCacheFile.write(hashFile, getHashes(annot, inputList, task).getBytes(Charset.defaultCharset()));
                     }
                 }
                 // error? spit it and do the task.

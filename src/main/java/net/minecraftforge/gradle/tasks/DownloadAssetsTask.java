@@ -1,5 +1,7 @@
 package net.minecraftforge.gradle.tasks;
 
+import net.minecraftforge.gradle.AtomicCacheFile;
+
 import groovy.lang.Closure;
 import net.minecraftforge.gradle.common.Constants;
 import net.minecraftforge.gradle.delayed.DelayedFile;
@@ -14,9 +16,9 @@ import org.gradle.work.DisableCachingByDefault;
 import org.xml.sax.SAXException;
 
 import javax.xml.parsers.ParserConfigurationException;
-import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URL;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -64,24 +66,9 @@ public class DownloadAssetsTask extends DefaultTask {
             File file_hashed = new File(out, asset.path);
             File file_virtual = new File(virtualRoot, asset.name);
 
-            // exists but not the right size?? delete
-            if (file_hashed.exists() && file_hashed.length() != asset.size)
-                file_hashed.delete();
-
-            // File or virtual doesnt exist? add to the list.
-            if (!file_hashed.exists()) {
+            if (!file_hashed.isFile() || file_hashed.length() != asset.size
+                    || index.virtual && !matches(file_virtual, asset)) {
                 assetsToDownload.add(asset);
-                continue;
-            }
-
-            if (index.virtual) {
-                if (file_virtual.exists() && (file_virtual.length() != asset.size || !asset.hash.equalsIgnoreCase(Constants.hash(file_virtual, "SHA")))) {
-                    file_virtual.delete();
-                }
-
-                if (!file_virtual.exists()) {
-                    assetsToDownload.add(asset);
-                }
             }
         }
 
@@ -134,59 +121,32 @@ public class DownloadAssetsTask extends DefaultTask {
         }
     }
 
+    private static boolean matches(File file, Asset asset) {
+        return file.isFile() && file.length() == asset.size
+                && asset.hash.equalsIgnoreCase(Constants.hash(file, "SHA"));
+    }
+
     private void downloadAsset(Asset asset) throws Exception {
         Exception lastException = null;
-
-        for (int attempt = 1; attempt <= MAX_TRIES; attempt++) {
+        for (int attempt = 1; attempt <= MAX_TRIES && !Thread.currentThread().isInterrupted(); attempt++) {
             try {
                 File file = new File(getAssetsDir(), "objects/" + asset.path);
-
-                if (file.exists() && file.length() != asset.size) {
-                    file.delete();
-                }
-
-                if (!file.exists()) {
-                    file.getParentFile().mkdirs();
-
-                    File localMc = new File(minecraftDir, asset.path);
-                    BufferedInputStream stream;
-
-                    // check for local copy
-                    if (localMc.exists() && Constants.hash(localMc, "SHA").equals(asset.hash)) {
-                        stream = new BufferedInputStream(Files.newInputStream(localMc.toPath()));
-                    } else {
-                        stream = new BufferedInputStream(new URL(Constants.ASSETS_URL + "/" + asset.path).openStream());
-                    }
-
-                    try {
-                        Files.copy(stream, file.toPath());
-                    } finally {
-                        stream.close();
+                if (!matches(file, asset)) {
+                    File local = new File(minecraftDir, asset.path);
+                    try (InputStream input = matches(local, asset)
+                            ? Files.newInputStream(local.toPath()) : openAsset(asset)) {
+                        AtomicCacheFile.copySha1(file, input, asset.size, asset.hash);
                     }
                 }
-
-                String hash = Constants.hash(file, "SHA");
-                if (asset.hash.equals(hash)) {
-                    // Success - copy to virtual if needed
-                    if (virtualRoot != null) {
-                        File virtual = new File(virtualRoot, asset.name);
-                        virtual.getParentFile().mkdirs();
-                        if (virtual.exists() && !Constants.hash(virtual, "SHA").equalsIgnoreCase(asset.hash)) {
-                            virtual.delete();
-                        }
-
-                        if (!virtual.exists()) {
-                            Files.copy(file.toPath(), virtual.toPath());
+                if (virtualRoot != null) {
+                    File virtual = new File(virtualRoot, asset.name);
+                    if (!matches(virtual, asset)) {
+                        try (InputStream input = Files.newInputStream(file.toPath())) {
+                            AtomicCacheFile.copy(virtual, input);
                         }
                     }
-                    return; // Success
-                } else {
-                    file.delete();
-                    lastException = new IOException("Hash mismatch for " + asset.name + ": expected " + asset.hash + ", got " + hash);
-                    if (attempt < MAX_TRIES) {
-                        getLogger().warn("Download attempt " + attempt + " failed for " + asset.name + ", retrying...");
-                    }
                 }
+                return;
             } catch (Exception e) {
                 lastException = e;
                 if (attempt < MAX_TRIES) {
@@ -194,8 +154,14 @@ public class DownloadAssetsTask extends DefaultTask {
                 }
             }
         }
+        throw new IOException("Failed to download asset " + asset.name, lastException);
+    }
 
-        throw new Exception("Failed to download " + asset.name + " after " + MAX_TRIES + " attempts", lastException);
+    private static InputStream openAsset(Asset asset) throws IOException {
+        java.net.URLConnection connection = new URL(Constants.ASSETS_URL + "/" + asset.path).openConnection();
+        connection.setConnectTimeout(15000);
+        connection.setReadTimeout(30000);
+        return connection.getInputStream();
     }
 
     @OutputDirectory

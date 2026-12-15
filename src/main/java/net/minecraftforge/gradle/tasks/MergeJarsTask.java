@@ -1,5 +1,7 @@
 package net.minecraftforge.gradle.tasks;
 
+import net.minecraftforge.gradle.AtomicCacheFile;
+
 import groovy.lang.Closure;
 import net.minecraftforge.gradle.delayed.DelayedString;
 import net.minecraftforge.gradle.tasks.abstractutil.CachedTask;
@@ -31,7 +33,10 @@ public class MergeJarsTask extends CachedTask {
 
     @TaskAction
     public void doTask() throws IOException {
-        new LegacyJarMerger(getMergeCfg(), getClient(), getServer(), getMcVersion(), getOutJar()).merge();
+        try (AtomicCacheFile output = new AtomicCacheFile(getOutJar())) {
+            new LegacyJarMerger(getMergeCfg(), getClient(), getServer(), getMcVersion(), output.getPath().toFile()).merge();
+            output.commit();
+        }
     }
 
     public static byte[] getClassBytes(String name) {

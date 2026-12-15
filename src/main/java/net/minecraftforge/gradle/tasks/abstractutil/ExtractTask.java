@@ -1,6 +1,7 @@
 package net.minecraftforge.gradle.tasks.abstractutil;
 
-import com.google.common.io.ByteStreams;
+import net.minecraftforge.gradle.AtomicCacheFile;
+
 import groovy.lang.Closure;
 import net.minecraftforge.gradle.GradleVersionUtils;
 import net.minecraftforge.gradle.delayed.DelayedFile;
@@ -12,7 +13,6 @@ import org.gradle.api.tasks.*;
 
 import javax.inject.Inject;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.*;
@@ -79,13 +79,9 @@ public class ExtractTask extends DefaultTask {
                                 outParent.mkdirs();
                             }
 
-                            FileOutputStream fos = new FileOutputStream(out);
-                            InputStream ins = input.getInputStream(entry);
-
-                            ByteStreams.copy(ins, fos);
-
-                            fos.close();
-                            ins.close();
+                            try (InputStream ins = input.getInputStream(entry)) {
+                                AtomicCacheFile.copy(out, ins);
+                            }
                         }
                     }
                 }

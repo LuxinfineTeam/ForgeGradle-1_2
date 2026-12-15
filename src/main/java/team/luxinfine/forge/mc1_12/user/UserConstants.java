@@ -70,7 +70,7 @@ public class UserConstants
     static final String        REPLACE_CLIENT_MAIN    = "{RUN_CLIENT_MAIN}";
     static final String        REPLACE_RUN_DIR        = "{RUN_DIR}";
 
-    public static final String DIR_DEOBF_DEPS         = REPLACE_CACHE_DIR + "/deobfedDeps/";
+    public static final String DIR_DEOBF_DEPS         = REPLACE_BUILD_DIR + "/forge/deobfedDeps";
     public static final String DIR_DEP_ATS            = REPLACE_BUILD_DIR + "/depAts/";
 
     // retromapping sourceSets

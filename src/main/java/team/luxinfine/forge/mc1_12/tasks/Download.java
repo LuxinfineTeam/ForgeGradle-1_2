@@ -20,15 +20,14 @@
  */
 package team.luxinfine.forge.mc1_12.tasks;
 
+import net.minecraftforge.gradle.AtomicCacheFile;
+
 import java.io.File;
-import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
-import java.nio.channels.Channels;
-import java.nio.channels.FileChannel;
-import java.nio.channels.ReadableByteChannel;
 
 import team.luxinfine.forge.mc1_12.common.Constants;
 import team.luxinfine.forge.mc1_12.util.caching.Cached;
@@ -54,7 +53,6 @@ public class Download extends CachedTask
     {
         File outputFile = getProject().file(getOutput());
         outputFile.getParentFile().mkdirs();
-        outputFile.createNewFile();
 
         getLogger().info("Downloading " + getUrl() + " to " + outputFile);
 
@@ -62,13 +60,13 @@ public class Download extends CachedTask
         connect.setRequestProperty("User-Agent", Constants.USER_AGENT);
         connect.setInstanceFollowRedirects(true);
 
-        try (ReadableByteChannel  inChannel  = Channels.newChannel(connect.getInputStream());
-             FileOutputStream     outFile = new FileOutputStream(outputFile);
-             FileChannel          outChannel = outFile.getChannel())
+        try (InputStream input = connect.getInputStream())
         {
-            // If length is longer than what is available, it copies what is available according to java docs.
-            // Therefore, I use Long.MAX_VALUE which is a theoretical maximum.
-            outChannel.transferFrom(inChannel, 0, Long.MAX_VALUE);
+            AtomicCacheFile.copy(outputFile, input);
+        }
+        finally
+        {
+            connect.disconnect();
         }
 
         getLogger().info("Download complete");
