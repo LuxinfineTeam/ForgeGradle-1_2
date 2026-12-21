@@ -146,3 +146,12 @@ Home. Пока одна сборка работает с ним, другая ж
 Независимые Gradle User Home можно использовать одновременно. Команда
 cleanCache тоже берёт эту блокировку. Старые версии ForgeGradle, которые не
 знают о блокировке, лучше не запускать одновременно с новой на одном кеше.
+
+### NVIDIA (Windows, только Minecraft 1.7.10)
+
+`gradlew.bat runClientNvidia` запускает обычный ForgeGradle dev-клиент через
+LWJGL 2, встроенный в окно Java AWT. Используйте при падении обычного
+`runClient` в драйвере OpenGL. Задача использует Java 8, `minecraft.runDir`,
+`clientRunArgs` и `clientJvmArgs`; классы и ресурсы лежат рядом в
+`build/runClientNvidia/game`. Обычные задачи и JAR мода не меняются.
+В IntelliJ IDEA задачу можно выбрать в Gradle → Tasks → ForgeGradle.

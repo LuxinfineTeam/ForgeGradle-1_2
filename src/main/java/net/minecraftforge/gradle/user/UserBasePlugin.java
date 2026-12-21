@@ -1687,6 +1687,28 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
             exec.dependsOn(jarTask);
         }
 
+        if ("1.7.10".equals(getMcVersion(getExtension()))) {
+            CreateStartTask start = (CreateStartTask) project.getTasks().getByName("makeStart");
+            start.addResource("GradleStartNvidia.java");
+            SourceSet main = JavaExtensionHelper.getSourceSet(project).getByName(SourceSet.MAIN_SOURCE_SET_NAME);
+            // Forge 1.7.10 discovers mod assets beside their classes, not in a second output directory.
+            org.gradle.api.tasks.Sync clientOutput = makeTask("prepareClientNvidia", org.gradle.api.tasks.Sync.class);
+            clientOutput.from(main.getOutput());
+            clientOutput.into(project.getLayout().getBuildDirectory().dir("runClientNvidia/game"));
+
+            JavaExec nvidia = makeTask("runClientNvidia", JavaExec.class);
+            ForgeProjectSupport.configureGameRun(project, nvidia, "GradleStartNvidia", false);
+            nvidia.setDescription("Runs the Minecraft 1.7.10 client in an AWT window (Windows NVIDIA workaround).");
+            nvidia.workingDir(delayedFile("{RUN_DIR}"));
+            nvidia.classpath(clientOutput, project.getConfigurations().getByName(CONFIG_RUNTIME_CLASSPATH));
+            nvidia.dependsOn(clientOutput);
+            nvidia.args(getClientRunArgs());
+            nvidia.args(getExtension().getClientRunArgs());
+            nvidia.jvmArgs(getExtension().getClientJvmArgs());
+            nvidia.doFirst(new MakeDirExist(delayedFile("{RUN_DIR}")));
+            project.getTasks().getByPath("reobf").mustRunAfter(nvidia);
+        }
+
         // configure source replacement.
         for (SourceCopyTask t : project.getTasks().withType(SourceCopyTask.class)) {
             t.replace(getExtension().getReplacements());

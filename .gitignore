@@ -33,3 +33,5 @@ src/main/resources/net/minecraftforge/gradle/GradleStartCommon.java
 src/main/resources/net/minecraftforge/gradle/OldPropertyMapSerializer.java
 src/main/resources/net/minecraftforge/gradle/tweakers/
 
+
+src/main/resources/GradleStartNvidia.java
