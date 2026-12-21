@@ -1,9 +1,12 @@
 package net.minecraftforge.gradle.tasks.user;
 
+import com.google.common.hash.Hasher;
+import com.google.common.hash.Hashing;
 import com.google.common.io.ByteStreams;
 import com.nothome.delta.GDiffPatcher;
 import lzma.sdk.lzma.Decoder;
 import lzma.streams.LzmaInputStream;
+import net.minecraftforge.gradle.AtomicCacheFile;
 import net.minecraftforge.gradle.delayed.DelayedFile;
 import net.minecraftforge.gradle.delayed.DelayedFileTree;
 import org.glavo.pack200.Pack200;
@@ -14,6 +17,7 @@ import org.gradle.api.file.FileVisitor;
 import org.gradle.api.tasks.*;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Collections;
 import java.util.HashMap;
@@ -26,41 +30,128 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.zip.*;
 
-@CacheableTask
+@UntrackedTask(because = "Shares a content-validated Forge binary jar across Gradle projects")
 public class ApplyBinPatchesTask extends DefaultTask {
     @InputFile
-    @PathSensitive(PathSensitivity.ABSOLUTE)
+    @PathSensitive(PathSensitivity.NONE)
     DelayedFile inJar;
 
     @InputFile
-    @PathSensitive(PathSensitivity.ABSOLUTE)
+    @PathSensitive(PathSensitivity.NONE)
     DelayedFile classesJar;
 
     @OutputFile
     DelayedFile outJar;
 
     @InputFile
-    @PathSensitive(PathSensitivity.ABSOLUTE)
+    @PathSensitive(PathSensitivity.NONE)
     DelayedFile patches;  // this will be a patches.lzma
 
     @InputFiles
-    @PathSensitive(PathSensitivity.ABSOLUTE)
+    @PathSensitive(PathSensitivity.RELATIVE)
     DelayedFileTree resources;
 
     private HashMap<String, ClassPatch> patchlist = new HashMap<>();
     private GDiffPatcher patcher = new GDiffPatcher();
 
+    private String cacheKey;
+
+    public ApplyBinPatchesTask() {
+        onlyIf(task -> {
+            try {
+                cacheKey = fingerprint();
+                File out = getOutJar();
+                File stamp = stampFile(out);
+                if (!getProject().getGradle().getStartParameter().isRerunTasks()
+                        && out.isFile() && stamp.isFile()
+                        && readStamp(stamp).equals(cacheKey + "\n" + digest(out) + "\n")) {
+                    getLogger().lifecycle("Using cached Forge binpatched jar: {}", out.getName());
+                    return false;
+                }
+                return true;
+            } catch (IOException e) {
+                throw new UncheckedIOException("Cannot check Forge binary patch cache", e);
+            }
+        });
+    }
+
+    private static File stampFile(File jar) {
+        return new File(jar.getParentFile(), jar.getName() + ".inputs.sha256");
+    }
+
+    private static String readStamp(File stamp) {
+        try {
+            return new String(Files.readAllBytes(stamp.toPath()), StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+            return "";
+        }
+    }
+
+    private static String digest(File file) throws IOException {
+        return com.google.common.io.Files.asByteSource(file).hash(Hashing.sha256()).toString();
+    }
+
+    private static void add(Hasher hash, String key, String value) {
+        hash.putInt(key.length()).putUnencodedChars(key);
+        hash.putInt(value.length()).putUnencodedChars(value);
+    }
+
+    private String fingerprint() throws IOException {
+        Hasher hash = Hashing.sha256().newHasher();
+        add(hash, "format", "forge-binpatched-v1");
+        add(hash, "runtime", System.getProperty("java.runtime.version"));
+        add(hash, "merged", digest(getInJar()));
+        add(hash, "patches", digest(getPatches()));
+        add(hash, "binaries", digest(getClassesJar()));
+        for (Class<?> tool : new Class<?>[]{ApplyBinPatchesTask.class, BinaryPatchData.class,
+                GDiffPatcher.class, Decoder.class, LzmaInputStream.class, Pack200.class}) {
+            try {
+                File location = new File(tool.getProtectionDomain().getCodeSource().getLocation().toURI());
+                if (location.isDirectory()) {
+                    location = new File(location, tool.getName().replace('.', '/') + ".class");
+                }
+                add(hash, tool.getName(), digest(location));
+            } catch (java.net.URISyntaxException e) {
+                throw new IOException("Cannot locate Forge binary patch implementation " + tool.getName(), e);
+            }
+        }
+        // These are Forge userdev resources, not the consuming project's resources or ATs.
+        // Match the exact traversal and relative ZIP names used by patch().
+        getResources().visit(new FileVisitor() {
+            @Override public void visitDir(FileVisitDetails dir) {}
+
+            @Override public void visitFile(FileVisitDetails file) {
+                try {
+                    add(hash, file.getRelativePath().getPathString(), digest(file.getFile()));
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }
+        });
+        return hash.hash().toString();
+    }
+
     @TaskAction
     public void doTask() throws IOException {
-        setup();
-
-        if (getOutJar().exists()) {
-            getOutJar().delete();
+        File target = getOutJar();
+        // UserPatchBasePlugin runs inside the existing SharedMinecraftCache lock.
+        // Stage both files: an interruption between commits leaves a cache miss, not a bad hit.
+        try (AtomicCacheFile archive = new AtomicCacheFile(target)) {
+            patch(archive.getPath().toFile());
+            String key = cacheKey == null ? fingerprint() : cacheKey;
+            String validation = key + "\n" + digest(archive.getPath().toFile()) + "\n";
+            archive.commit();
+            AtomicCacheFile.write(stampFile(target), validation.getBytes(StandardCharsets.UTF_8));
+            getLogger().lifecycle("Stored Forge binpatched jar in shared cache: {}", target.getName());
         }
+    }
+
+    private void patch(File output) throws IOException {
+        setup();
 
         final HashSet<String> entries = new HashSet<>();
 
-        try (ZipFile in = new ZipFile(getInJar()); ZipInputStream classesIn = new ZipInputStream(Files.newInputStream(getClassesJar().toPath())); ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(getOutJar().toPath())))) {
+        try (ZipFile in = new ZipFile(getInJar()); ZipInputStream classesIn = new ZipInputStream(Files.newInputStream(getClassesJar().toPath())); ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(output.toPath())))) {
             // DO PATCHES
             log("Patching Class:");
             for (ZipEntry e : Collections.list(in.entries())) {
