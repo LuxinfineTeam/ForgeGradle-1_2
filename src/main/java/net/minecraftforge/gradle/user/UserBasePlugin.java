@@ -797,6 +797,8 @@ public abstract class UserBasePlugin<T extends UserExtension> extends BasePlugin
             task.setOutDirtyJar(delayedFile(DIRTY_DIR + "/" + name));
             task.setApplyMarkers(false);
             task.setStripSynthetics(true);
+            // Project-local AT inputs are included in ProcessJarTask cache validation.
+            task.setDoesCache(true);
             configureDeobfuscation(task);
             task.dependsOn("downloadMcpTools", "mergeJars", "genSrgs");
             if (wrapperArtifact) task.dependsOn("genWrapperArtifact");

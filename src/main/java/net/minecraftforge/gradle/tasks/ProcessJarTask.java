@@ -110,10 +110,7 @@ public class ProcessJarTask extends CachedTask {
             File out = isClean ? getOutCleanJar() : getOutDirtyJar();
             File tempExcJar = stripSynthetics ? scratch.create("excepted-", ".jar") : out;
 
-            Set<File> ats = new HashSet<>();
-            for (DelayedFile obj : this.ats) {
-                ats.add(getProject().file(obj).getCanonicalFile());
-            }
+            Set<File> ats = resolveAccessTransformers();
 
             getLogger().lifecycle("Applying SpecialSource...");
             deobfJar(getInJar(), tempObfJar, getSrg(), ats);
@@ -374,6 +371,45 @@ public class ProcessJarTask extends CachedTask {
     @Input
     public String getSyntheticStripPolicy() {
         return stripSynthetics ? "preserve-colliding-synthetic-methods-v1" : "disabled";
+    }
+
+    private Set<File> resolveAccessTransformers() throws IOException {
+        Set<File> files = new HashSet<>();
+        for (DelayedFile at : ats) {
+            files.add(getProject().file(at).getCanonicalFile());
+        }
+        return files;
+    }
+
+    @Input
+    public List<String> getTransformerPathOrder() throws IOException {
+        List<String> paths = new ArrayList<>();
+        for (File at : resolveAccessTransformers()) {
+            paths.add(at.getPath());
+        }
+        return paths;
+    }
+
+    @Input
+    public String getProcessingEnvironment() {
+        return extensions.getByType(BaseExtension.class).getVersion() + "|" + Charset.defaultCharset().name()
+                + "|" + System.getProperty("java.runtime.version");
+    }
+
+    @InputFiles
+    @PathSensitive(PathSensitivity.NONE)
+    public FileCollection getProcessorImplementations() {
+        return getProject().files(codeLocation(ProcessJarTask.class), codeLocation(JarRemapper.class),
+                codeLocation(AccessMap.class), codeLocation(MCInjectorImpl.class), codeLocation(ClassReader.class),
+                codeLocation(ClassNode.class));
+    }
+
+    private static File codeLocation(Class<?> type) {
+        try {
+            return new File(type.getProtectionDomain().getCodeSource().getLocation().toURI());
+        } catch (java.net.URISyntaxException e) {
+            throw new IllegalStateException("Cannot locate ForgeGradle processor " + type.getName(), e);
+        }
     }
 
     public File getExceptorCfg() {
