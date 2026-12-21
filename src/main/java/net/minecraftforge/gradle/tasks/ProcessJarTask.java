@@ -321,7 +321,7 @@ public class ProcessJarTask extends CachedTask {
 
                 // correct source name
                 if (e.getName().endsWith(".class"))
-                    data = stripSynthetics(e.getName(), data);
+                    data = stripSynthetics(data);
 
                 out.write(data);
             }
@@ -332,13 +332,13 @@ public class ProcessJarTask extends CachedTask {
         in.close();
     }
 
-    private byte[] stripSynthetics(String name, byte[] data) {
+    static byte[] stripSynthetics(byte[] data) {
         ClassReader reader = new ClassReader(data);
         ClassNode node = new ClassNode();
 
         reader.accept(node, 0);
 
-        if ((node.access & Opcodes.ACC_ENUM) == 0 && !node.superName.equals("java/lang/Enum") && (node.access & Opcodes.ACC_SYNTHETIC) == 0) {
+        if ((node.access & Opcodes.ACC_ENUM) == 0 && !"java/lang/Enum".equals(node.superName) && (node.access & Opcodes.ACC_SYNTHETIC) == 0) {
             // ^^ is for ignoring enums.
 
             for (FieldNode f : node.fields) {
@@ -346,15 +346,34 @@ public class ProcessJarTask extends CachedTask {
                 //getLogger().lifecycle("Stripping field: "+f.name);
             }
 
-            for (MethodNode m : node.methods) {
-                m.access = m.access & (0xffffffff - Opcodes.ACC_SYNTHETIC);
-                //getLogger().lifecycle("Stripping method: "+m.name);
+            Set<String> sourceSignatures = new HashSet<>();
+            for (MethodNode method : node.methods) {
+                if ((method.access & Opcodes.ACC_SYNTHETIC) == 0) {
+                    sourceSignatures.add(sourceSignature(method));
+                }
+            }
+
+            for (MethodNode method : node.methods) {
+                // MCP may rename a synthetic forwarder and its narrowed target to the same
+                // Java signature. Without ACC_SYNTHETIC, javac sees two source methods.
+                if (!sourceSignatures.contains(sourceSignature(method))) {
+                    method.access &= ~Opcodes.ACC_SYNTHETIC;
+                }
             }
         }
 
         ClassWriter writer = new ClassWriter(0);
         node.accept(writer);
         return writer.toByteArray();
+    }
+
+    private static String sourceSignature(MethodNode method) {
+        return method.name + method.desc.substring(0, method.desc.indexOf(')') + 1);
+    }
+
+    @Input
+    public String getSyntheticStripPolicy() {
+        return stripSynthetics ? "preserve-colliding-synthetic-methods-v1" : "disabled";
     }
 
     public File getExceptorCfg() {
