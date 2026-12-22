@@ -116,6 +116,10 @@ public class DeobfuscateJar extends CachedTask
 
     private Object            log;
 
+    // Invalidate pre-fix caches: Log4j 2.8.1 scans actual package directory entries.
+    @Input
+    public int getJarDirectoryEntriesVersion() { return 2; }
+
     @TaskAction
     public void doTask() throws IOException
     {

@@ -30,6 +30,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.TreeSet;
 import java.util.jar.JarEntry;
 import java.util.jar.JarInputStream;
 import java.util.jar.JarOutputStream;
@@ -43,6 +44,7 @@ import org.glavo.pack200.Pack200;
 import org.gradle.api.file.FileVisitDetails;
 import org.gradle.api.file.FileVisitor;
 import org.gradle.api.tasks.Classpath;
+import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFile;
 import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.PathSensitive;
@@ -82,6 +84,9 @@ public class TaskApplyBinPatches extends CachedTask
 
     private HashMap<String, ClassPatch> patchlist = Maps.newHashMap();
     private GDiffPatcher                patcher   = new GDiffPatcher();
+
+    @Input
+    public int getJarDirectoryEntriesVersion() { return 1; }
 
     @TaskAction
     public void doTask() throws IOException
@@ -185,6 +190,21 @@ public class TaskApplyBinPatches extends CachedTask
                 }
 
             });
+
+            //todo daniorio: Keep real package directories for Log4j plugin discovery.
+            // SpecialSource and MCInjector preserve them, so no extra archive rewrite is needed.
+            TreeSet<String> directories = new TreeSet<>();
+            for (String name : entries) {
+                for (int i = name.indexOf('/'); i >= 0; i = name.indexOf('/', i + 1))
+                    directories.add(name.substring(0, i + 1));
+            }
+            directories.removeAll(entries);
+            for (String directory : directories) {
+                ZipEntry entryDir = new ZipEntry(directory);
+                entryDir.setTime(0L);
+                out.putNextEntry(entryDir);
+                out.closeEntry();
+            }
         }
     }
 
